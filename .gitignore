@@ -17,6 +17,10 @@ out/
 server/mc/
 server/build/
 server/mc-auth-server/
+server/nginx/
+server/start-auth-server.ps1
+server/stop-auth-server.ps1
+server/lastIp
 *.jar
 world/
 world_nether/
