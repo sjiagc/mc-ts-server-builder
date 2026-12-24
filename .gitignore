@@ -21,6 +21,9 @@ server/nginx/
 server/start-auth-server.ps1
 server/stop-auth-server.ps1
 server/lastIp
+server/server-config.yaml
+server/start-servers.ps1
+server/stop-servers.ps1
 *.jar
 world/
 world_nether/

@@ -10,16 +10,18 @@ Steps:
        - webServer.webPort (default 20095): serves server/www with directory listing on.
      Both use the server key and certificate at the predefined paths
      server/nginx/certs/server.key and server/nginx/certs/server.crt.
-  4. Write server/start-auth-server.ps1, which takes the IP to listen on and:
-       - if the IP differs from the one in server/lastIp (or there is no key and certificate yet),
-         generates server.key and server.crt (full chain), signed by the ICA (with openssl), into
-         server/nginx/certs, and saves the IP in server/lastIp;
-       - sets that IP in the listen lines of nginx.conf;
-       - starts Drasl and (re)starts nginx;
+  4. Write server/start-auth-server.ps1, which takes an optional IP to listen on and:
+       - with an IP: generates server.key and server.crt (full chain), signed by the ICA (with
+         openssl), into server/nginx/certs, and sets that IP in the listen lines of nginx.conf;
+         without one: keeps the key, certificate and listen IP it has;
+       - starts Drasl, and starts nginx (restarting it if it was given an IP);
        - checks that both ports answer over TLS 1.3 with that certificate.
-     Its settings are written into it from src/config.yaml (the ica paths, webServer, Drasl's
-     ListenAddress) along with the openssl path; it does not read config.yaml. Re-run this script
-     after changing them. If an ica path is null, this script stops with an error.
+     Deciding whether the IP changed is up to the caller (server/start-server.ps1).
+     The webServer settings, Drasl's ListenAddress and the openssl path are written into it; it
+     does not read config.yaml. Re-run this script after changing them. The ICA paths are read
+     at run time from server/server-config.yaml.
+  6. Add an ica section with null values to server/server-config.yaml if it has none; set the
+     ICA paths there. An existing ica section is kept as it is.
   5. Write server/stop-auth-server.ps1, which stops what the start script started, in reverse
      order: nginx (graceful quit, forced after 15s), then Drasl.
 
@@ -57,9 +59,10 @@ SERVER_CERT = CERTS_DIR / "server.crt"
 WWW_DIR = ROOT_DIR / "server" / "www"
 START_SCRIPT = ROOT_DIR / "server" / "start-auth-server.ps1"
 STOP_SCRIPT = ROOT_DIR / "server" / "stop-auth-server.ps1"
+SERVER_CONFIG = ROOT_DIR / "server" / "server-config.yaml"
 
 # nginx settings. Both servers are TLS only; their ports are in the webServer section of config.yaml.
-DEFAULT_LISTEN_IP = "127.0.0.1"  # start-auth-server.ps1 replaces it with the IP it is given
+DEFAULT_LISTEN_IP = "127.0.0.1"  # for a new nginx.conf; start-auth-server.ps1 sets the IP it is given
 DEFAULT_AUTH_PORT = 20085        # webServer.authPort: reverse proxy to Drasl
 DEFAULT_WEB_PORT = 20095         # webServer.webPort: serves WWW_DIR
 DEFAULT_CERT_VALIDITY_YEARS = 5  # webServer.certValidityYears
@@ -264,13 +267,27 @@ http {{
 """
 
 
+def current_listen_host(conf: Path) -> str:
+    """The host nginx.conf listens on now ("192.168.1.3" or "[::1]"), or DEFAULT_LISTEN_IP.
+
+    start-auth-server.ps1 sets it, and start-servers.ps1 passes a new IP only when it changes
+    (server/lastIp), so regenerating nginx.conf must keep it.
+    """
+    if conf.exists():
+        match = re.search(r"^\s*listen\s+(\S+):\d+\s+ssl\s*;", conf.read_text(encoding="utf-8"), re.M)
+        if match:
+            return match.group(1)
+    return DEFAULT_LISTEN_IP
+
+
 def write_nginx_conf(settings: dict, upstream: str) -> None:
     WWW_DIR.mkdir(parents=True, exist_ok=True)
     CERTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    auth_listen = f"{DEFAULT_LISTEN_IP}:{settings['authPort']}"
-    web_listen = f"{DEFAULT_LISTEN_IP}:{settings['webPort']}"
     conf_dir = NGINX_DIR / "conf"
+    listen_host = current_listen_host(conf_dir / "nginx.conf")
+    auth_listen = f"{listen_host}:{settings['authPort']}"
+    web_listen = f"{listen_host}:{settings['webPort']}"
     text = NGINX_CONF.format(
         auth_listen=auth_listen,
         web_listen=web_listen,
@@ -298,27 +315,10 @@ def find_openssl() -> str:
     return shutil.which("openssl") or ""
 
 
-def ica_paths(config: dict) -> dict:
-    """The ica paths from config.yaml, made absolute (relative ones are relative to the repo root)."""
-    ica = config.get("ica") or {}
-    paths = {}
-    for key in ("key", "keyPasswordDpapiFile", "cert"):
-        value = ica.get(key)
-        if not value:
-            raise BuildError(f"ica.{key} is not set in {CONFIG_PATH}")
-        path = Path(os.path.expandvars(os.path.expanduser(str(value))))
-        paths[key] = str(path if path.is_absolute() else (ROOT_DIR / path).resolve())
-    return paths
-
-
-def write_start_script(config: dict, settings: dict, upstream: str) -> None:
-    ica = ica_paths(config)
+def write_start_script(settings: dict, upstream: str) -> None:
     openssl = find_openssl()
     drasl_host, _, drasl_port = upstream.rpartition(":")
     values = {
-        "ICA_KEY": ica["key"],
-        "ICA_KEY_PASSWORD_DPAPI_FILE": ica["keyPasswordDpapiFile"],
-        "ICA_CERT": ica["cert"],
         "OPENSSL": openssl,
         "AUTH_PORT": str(settings["authPort"]),
         "WEB_PORT": str(settings["webPort"]),
@@ -341,51 +341,54 @@ def write_start_script(config: dict, settings: dict, upstream: str) -> None:
         log("  openssl was not found: install it and re-run before using the script")
 
 
-START_SCRIPT_TEMPLATE = r'''# Generated by src/create_web_server.py. Changes here are overwritten: edit src/config.yaml and re-run it.
+START_SCRIPT_TEMPLATE = r'''# Generated by src/create_web_server.py. Changes here are overwritten.
 <#
 .SYNOPSIS
 Starts the Drasl auth server behind nginx, listening on the given IP.
 
 .DESCRIPTION
-Its settings were taken from src/config.yaml when create_web_server.py generated it: the ica
-paths, webServer and auth_server.config.ListenAddress. Re-run create_web_server.py after changing
-them. This script does not read config.yaml.
+The ICA paths (ica.key, ica.keyPasswordDpapiFile, ica.cert) are read from server-config.yaml,
+next to this script; they are needed only with -ListenIp. Set them there (create_web_server.py
+adds the section with null values); relative paths are relative to this script's folder. The other settings (webServer, auth_server.config.ListenAddress) were taken from
+src/config.yaml when create_web_server.py generated this script: re-run it after changing them.
 
-1. If the IP differs from the one in server\lastIp, or the key or certificate is missing:
-   generates server.key and a server certificate signed by the ICA, saves them in nginx\certs
-   (server.crt holds the chain: server cert, then ICA cert), and saves the IP in server\lastIp.
-   Otherwise the existing key and certificate are kept.
+With -ListenIp (the IP changed, or the first start):
+1. Generates server.key and a server certificate signed by the ICA, for that IP, and saves them in
+   nginx\certs (server.crt holds the chain: server cert, then ICA cert).
 2. Sets the IP nginx listens on for port @@AUTH_PORT@@ (Drasl) and port @@WEB_PORT@@ (web content).
+Without it, the key, certificate and listen IP are kept as they are.
 3. Starts Drasl, unless it is already running.
-4. Starts nginx, or restarts it if it is running, so it picks up the certificate and IP.
+4. Starts nginx. With -ListenIp a running nginx is restarted, so it picks up the new certificate
+   and IP; without it, a running nginx is left running.
 5. Checks that both ports answer over TLS 1.3 with the certificate in nginx\certs.
 
-The ICA key's password is read from the DPAPI file $IcaKeyPasswordDpapiFile.
+Deciding whether the IP changed is up to the caller: server\start-server.ps1 keeps the last IP.
+
+The ICA key's password is read from the DPAPI file ica.keyPasswordDpapiFile.
 It must be readable by the current Windows user, in either format:
   - text from ConvertFrom-SecureString, created with:
       Read-Host -AsSecureString 'ICA key password' | ConvertFrom-SecureString | Set-Content <file>
   - a raw DPAPI blob (CurrentUser scope) of the UTF-8 password.
 
 .PARAMETER ListenIp
-The IP address nginx listens on, e.g. 192.168.1.10 or 127.0.0.1.
+Optional. The new IP address nginx listens on, e.g. 192.168.1.10 or 127.0.0.1.
 0.0.0.0 (or ::) listens on all addresses; the checks then use the loopback address.
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File server\start-auth-server.ps1 192.168.1.10
+.EXAMPLE
+powershell -ExecutionPolicy Bypass -File server\start-auth-server.ps1
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true, Position = 0)]
-    [string]$ListenIp
+    [Parameter(Position = 0)]
+    [string]$ListenIp = ''
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # From src/config.yaml and create_web_server.py when this script was generated.
-$IcaKey = '@@ICA_KEY@@'
-$IcaKeyPasswordDpapiFile = '@@ICA_KEY_PASSWORD_DPAPI_FILE@@'
-$IcaCert = '@@ICA_CERT@@'
 $OpenSsl = '@@OPENSSL@@'
 $AuthPort = @@AUTH_PORT@@
 $WebPort = @@WEB_PORT@@
@@ -394,7 +397,7 @@ $DraslHost = '@@DRASL_HOST@@'
 $DraslPort = @@DRASL_PORT@@
 
 $ServerDir = $PSScriptRoot
-$LastIpFile = Join-Path $ServerDir 'lastIp'
+$ServerConfig = Join-Path $ServerDir 'server-config.yaml'  # holds the ICA paths
 $NginxDir = Join-Path $ServerDir 'nginx'
 $NginxExe = Join-Path $NginxDir 'nginx.exe'
 $NginxConf = Join-Path $NginxDir 'conf\nginx.conf'
@@ -456,8 +459,38 @@ function Get-CertificateThumbprint([string]$Path) {
     return (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (, $der)).Thumbprint
 }
 
+function Read-ServerConfig([string]$Path) {
+    # Reads the simple two-level YAML that create_servers.py writes ("key: value" and one level of
+    # nesting) into a hashtable with keys like 'subnet', 'webServer.authPort' and 'ica.key'.
+    # Values may be plain or quoted ('it''s' or "x"); a # after a plain value starts a comment;
+    # a plain null or ~ reads as ''.
+    $values = @{}
+    $section = ''
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        if ($line -match '^\s*(#|$)') { continue }
+        if ($line -notmatch '^(\s*)([^:\s#]+)\s*:\s*(.*)$') { Stop-WithError "Cannot read this line of ${Path}: $line" }
+        $indent, $key, $rest = $Matches[1], $Matches[2], $Matches[3]
+        if ($rest -match "^'((?:[^']|'')*)'") {
+            $value = $Matches[1].Replace("''", "'")
+        } elseif ($rest -match '^"([^"]*)"') {
+            $value = $Matches[1]
+        } else {
+            $value = ($rest -replace '(^|\s+)#.*$', '').Trim()
+            if ($value -in 'null', '~') { $value = '' }  # YAML null: not set
+        }
+        if ($indent -eq '') {
+            if ($value -eq '') { $section = $key; continue }
+            $section = ''
+            $values[$key] = $value
+        } else {
+            $values["$section.$key"] = $value
+        }
+    }
+    return $values
+}
+
 function Get-IcaKeyPassword([string]$File) {
-    if (-not (Test-Path -LiteralPath $File)) { Stop-WithError "`$IcaKeyPasswordDpapiFile $File does not exist" }
+    if (-not (Test-Path -LiteralPath $File)) { Stop-WithError "ica.keyPasswordDpapiFile $File does not exist" }
     $text = Get-Content -LiteralPath $File -Raw
     if ($text) {
         try {
@@ -481,6 +514,17 @@ function Get-IcaKeyPassword([string]$File) {
 
 # --- arguments and settings ---------------------------------------------------------------
 
+foreach ($required in $NginxExe, $NginxConf, $DraslExe) {
+    if (-not (Test-Path -LiteralPath $required)) { Stop-WithError "$required does not exist" }
+}
+
+$newIp = -not [string]::IsNullOrWhiteSpace($ListenIp)
+if (-not $newIp) {
+    # No IP given: keep the one nginx.conf listens on now.
+    $match = [regex]::Match((Get-Content -LiteralPath $NginxConf -Raw), "(?m)^\s*listen\s+\[?([^\]\s]+?)\]?:$AuthPort\s+ssl\s*;")
+    if (-not $match.Success) { Stop-WithError "No 'listen <ip>:$AuthPort ssl;' line in $NginxConf; re-run create_web_server.py" }
+    $ListenIp = $match.Groups[1].Value
+}
 $ip = $null
 $looksLikeIp = ($ListenIp -match '^\d{1,3}(\.\d{1,3}){3}$') -or ($ListenIp -match ':')
 if (-not $looksLikeIp -or -not [System.Net.IPAddress]::TryParse($ListenIp, [ref]$ip)) {
@@ -498,24 +542,35 @@ if ($ip.Equals([System.Net.IPAddress]::Any)) {
     $checkIp = $ip
 }
 
-if (-not $OpenSsl) { Stop-WithError 'openssl was not found when create_web_server.py generated this script' }
-
-foreach ($required in $NginxExe, $NginxConf, $DraslExe) {
-    if (-not (Test-Path -LiteralPath $required)) { Stop-WithError "$required does not exist" }
-}
 
 # --- 1. server key and certificate -------------------------------------------------
 
-$lastIp = if (Test-Path -LiteralPath $LastIpFile) { (Get-Content -LiteralPath $LastIpFile -Raw).Trim() } else { '' }
 $haveCert = (Test-Path -LiteralPath $ServerKey) -and (Test-Path -LiteralPath $ServerCert)
-if ($haveCert -and $lastIp -eq $ipText) {
-    Write-Step "Keeping the server key and certificate in $CertsDir (issued for $ipText, see $LastIpFile)"
+if (-not $newIp) {
+    if (-not $haveCert) { Stop-WithError "There is no server key and certificate in $CertsDir yet: pass the IP to listen on" }
+    Write-Step "Keeping the server key and certificate in $CertsDir and the listen IP $ipText"
 } else {
-    $reason = if (-not $haveCert) { 'there is no key and certificate yet' } else { "the IP changed from $lastIp" }
+    if (-not $OpenSsl) { Stop-WithError 'openssl was not found when create_web_server.py generated this script' }
+    if (-not (Test-Path -LiteralPath $ServerConfig)) { Stop-WithError "$ServerConfig does not exist; run src/create_servers.py" }
+    # Not $serverConfig: PowerShell names ignore case, so that would overwrite $ServerConfig.
+    $configValues = Read-ServerConfig $ServerConfig
+    foreach ($key in 'ica.key', 'ica.keyPasswordDpapiFile', 'ica.cert') {
+        if (-not $configValues.ContainsKey($key) -or -not $configValues[$key]) {
+            Stop-WithError "$key is not set in $ServerConfig; set the ICA paths there"
+        }
+    }
+    function Resolve-ConfigPath([string]$Value) {
+        $path = [Environment]::ExpandEnvironmentVariables($Value)
+        if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $ServerDir $path }
+        return [System.IO.Path]::GetFullPath($path)
+    }
+    $IcaKey = Resolve-ConfigPath $configValues['ica.key']
+    $IcaKeyPasswordDpapiFile = Resolve-ConfigPath $configValues['ica.keyPasswordDpapiFile']
+    $IcaCert = Resolve-ConfigPath $configValues['ica.cert']
     foreach ($required in $IcaKey, $IcaKeyPasswordDpapiFile, $IcaCert, $OpenSsl) {
         if (-not (Test-Path -LiteralPath $required)) { Stop-WithError "$required does not exist" }
     }
-    Write-Step "Generating server.key and server.crt for $ipText ($reason), signed by $IcaCert"
+    Write-Step "Generating server.key and server.crt for $ipText, signed by $IcaCert"
     $work = Join-Path ([System.IO.Path]::GetTempPath()) ('start-auth-server-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
@@ -525,11 +580,17 @@ if ($haveCert -and $lastIp -eq $ipText) {
         $reqConf = Join-Path $work 'req.cnf'
         $extConf = Join-Path $work 'ext.cnf'
 
-        $commonName = if ($isWildcard) { 'localhost' } else { $ipText }
+        # Only the listen IP: clients, Drasl's BaseURL and the checks below all use it, and an ICA
+        # with name constraints (e.g. IP:192.168.1.0/24 only) rejects any other name. A wildcard
+        # listen IP cannot be a name, so it gets the loopback names instead.
+        # The CN is a plain label, not a host name: OpenSSL checks a host-name-like CN against
+        # the ICA's DNS name constraints.
+        $commonName = 'mc-server-builder auth server'
         $sans = New-Object System.Collections.Generic.List[string]
-        foreach ($san in @("IP:$ipText", 'DNS:localhost', 'IP:127.0.0.1', 'IP:::1')) {
-            if ($isWildcard -and $san -eq "IP:$ipText") { continue }
-            if (-not $sans.Contains($san)) { $sans.Add($san) }
+        if ($isWildcard) {
+            foreach ($san in 'IP:127.0.0.1', 'IP:::1', 'DNS:localhost') { $sans.Add($san) }
+        } else {
+            $sans.Add("IP:$ipText")
         }
 
         # A minimal request config, so openssl does not depend on a default openssl.cnf.
@@ -586,7 +647,6 @@ if ($haveCert -and $lastIp -eq $ipText) {
         $chain = (Get-Content -LiteralPath $crtFile -Raw).TrimEnd() + "`n" + (Get-Content -LiteralPath $IcaCert -Raw).TrimEnd() + "`n"
         [System.IO.File]::WriteAllText($ServerCert, $chain, $utf8)
         Copy-Item -LiteralPath $keyFile -Destination $ServerKey -Force
-        [System.IO.File]::WriteAllText($LastIpFile, "$ipText`n", $utf8)
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -596,15 +656,17 @@ $expectedThumbprint = Get-CertificateThumbprint $ServerCert
 
 # --- 2. nginx listen IP -----------------------------------------------------------------
 
-$conf = Get-Content -LiteralPath $NginxConf -Raw
-foreach ($port in $AuthPort, $WebPort) {
-    $pattern = "(?m)^(\s*listen\s+)\S+:$port(\s+ssl\s*;)"
-    if ($conf -notmatch $pattern) {
-        Stop-WithError "No 'listen <ip>:$port ssl;' line in $NginxConf; re-run create_web_server.py after changing webServer ports"
+if ($newIp) {
+    $conf = Get-Content -LiteralPath $NginxConf -Raw
+    foreach ($port in $AuthPort, $WebPort) {
+        $pattern = "(?m)^(\s*listen\s+)\S+:$port(\s+ssl\s*;)"
+        if ($conf -notmatch $pattern) {
+            Stop-WithError "No 'listen <ip>:$port ssl;' line in $NginxConf; re-run create_web_server.py after changing webServer ports"
+        }
+        $conf = [regex]::Replace($conf, $pattern, "`${1}$($listenHost):$port`${2}")
     }
-    $conf = [regex]::Replace($conf, $pattern, "`${1}$($listenHost):$port`${2}")
+    [System.IO.File]::WriteAllText($NginxConf, $conf, (New-Object System.Text.UTF8Encoding $false))
 }
-[System.IO.File]::WriteAllText($NginxConf, $conf, (New-Object System.Text.UTF8Encoding $false))
 Write-Step "nginx listens on $($listenHost):$AuthPort (Drasl) and $($listenHost):$WebPort (web content)"
 
 # --- 3. Drasl ------------------------------------------------------------------------------
@@ -638,30 +700,35 @@ Write-Step "Drasl is listening on $($DraslHost):$DraslPort"
 
 # --- 4. nginx ------------------------------------------------------------------------------
 
-Push-Location $NginxDir
-try {
-    if ((Get-OwnProcess 'nginx' $NginxExe).Count -gt 0) {
-        Write-Step 'Stopping the running nginx'
-        $previous = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        & $NginxExe -s stop 2>&1 | Out-Null
-        $ErrorActionPreference = $previous
-        $deadline = (Get-Date).AddSeconds(15)
-        while ((Get-OwnProcess 'nginx' $NginxExe).Count -gt 0) {
-            if ((Get-Date) -gt $deadline) { Stop-WithError 'nginx did not stop within 15s' }
-            Start-Sleep -Milliseconds 300
+$nginxRunning = (Get-OwnProcess 'nginx' $NginxExe).Count -gt 0
+if ($nginxRunning -and -not $newIp) {
+    Write-Step 'nginx is already running'
+} else {
+    Push-Location $NginxDir
+    try {
+        if ($nginxRunning) {
+            Write-Step 'Stopping the running nginx, so it picks up the new certificate and IP'
+            $previous = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            & $NginxExe -s stop 2>&1 | Out-Null
+            $ErrorActionPreference = $previous
+            $deadline = (Get-Date).AddSeconds(15)
+            while ((Get-OwnProcess 'nginx' $NginxExe).Count -gt 0) {
+                if ((Get-Date) -gt $deadline) { Stop-WithError 'nginx did not stop within 15s' }
+                Start-Sleep -Milliseconds 300
+            }
         }
+        Start-Process -FilePath $NginxExe -WorkingDirectory $NginxDir -WindowStyle Hidden | Out-Null
+    } finally {
+        Pop-Location
     }
-    Start-Process -FilePath $NginxExe -WorkingDirectory $NginxDir -WindowStyle Hidden | Out-Null
-} finally {
-    Pop-Location
+    Start-Sleep -Seconds 1
+    if ((Get-OwnProcess 'nginx' $NginxExe).Count -eq 0) {
+        $errorLog = Join-Path $NginxDir 'logs\error.log'
+        Stop-WithError "nginx did not start. Last lines of ${errorLog}:`n$((Get-Content -LiteralPath $errorLog -Tail 15) -join "`n")"
+    }
+    Write-Step 'Started nginx'
 }
-Start-Sleep -Seconds 1
-if ((Get-OwnProcess 'nginx' $NginxExe).Count -eq 0) {
-    $errorLog = Join-Path $NginxDir 'logs\error.log'
-    Stop-WithError "nginx did not start. Last lines of ${errorLog}:`n$((Get-Content -LiteralPath $errorLog -Tail 15) -join "`n")"
-}
-Write-Step 'Started nginx'
 
 # --- 5. checks ------------------------------------------------------------------------------
 
@@ -821,6 +888,59 @@ if ($drasl.Count -eq 0) {
 '''
 
 
+# --- server-config.yaml ------------------------------------------------------------------
+
+SERVER_CONFIG_HEADER = (
+    "# Settings for server/start-servers.ps1 and server/start-auth-server.ps1.\n"
+    "# create_servers.py writes subnet (keeping an existing value) and webServer; create_web_server.py\n"
+    "# adds the ica section with null values if it is missing. Set the ica paths here: no script\n"
+    "# overwrites them, and they are not in src/config.yaml.\n"
+)
+ICA_SECTION = (
+    "ica:                         # read by start-auth-server.ps1 when it issues the server certificate\n"
+    "  key: null                  # ICA private key (PEM); relative paths are relative to this folder\n"
+    "  keyPasswordDpapiFile: null # the key's password, encrypted with Windows DPAPI\n"
+    "  cert: null                 # ICA certificate (PEM)\n"
+)
+
+
+def split_server_config(text: str) -> list[tuple[str | None, str]]:
+    """Split server-config.yaml into (top-level key, text) blocks, keeping every line as it is.
+
+    A block starts at an unindented "key:" line; lines before the first one (the header
+    comments) have the key None. Lets a script rewrite its own sections and copy the others
+    unchanged, comments and quoting included.
+    """
+    blocks: list[tuple[str | None, str]] = []
+    key: str | None = None
+    lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        match = re.match(r"([^\s#:'\"][^:]*):", line)
+        if match:
+            if lines:
+                blocks.append((key, "".join(lines)))
+            key, lines = match.group(1).strip(), [line]
+        else:
+            lines.append(line)
+    if lines:
+        blocks.append((key, "".join(lines)))
+    return blocks
+
+
+def ensure_ica_section() -> None:
+    """Add the ica section, with null values, to server/server-config.yaml if it has none."""
+    text = SERVER_CONFIG.read_text(encoding="utf-8") if SERVER_CONFIG.exists() else ""
+    if any(key == "ica" for key, _ in split_server_config(text)):
+        log(f"{SERVER_CONFIG} has an ica section; keeping it")
+        return
+    if not text.strip():
+        text = SERVER_CONFIG_HEADER
+    text = text.rstrip("\n") + "\n" + ICA_SECTION
+    SERVER_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    SERVER_CONFIG.write_text(text, encoding="utf-8")
+    log(f"Added an ica section with null values to {SERVER_CONFIG}: set the ICA paths there")
+
+
 # --- main ------------------------------------------------------------------------------
 
 
@@ -837,7 +957,8 @@ def main() -> int:
         upstream = drasl_upstream(config)
         write_nginx_conf(settings, upstream)
         write_stop_script()
-        write_start_script(config, settings, upstream)  # stops with an error if an ica path is null
+        write_start_script(settings, upstream)
+        ensure_ica_section()
     except BuildError as error:
         log(f"ERROR: {error}")
         return 1

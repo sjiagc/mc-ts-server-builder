@@ -9,15 +9,18 @@ Steps:
   6. Write minecraft.server.properties from config.yaml into server.properties.
   7. Start the server once and stop it, to generate the world and the full
      server.properties, then re-apply the configured properties.
+  8. Download the latest authlib-injector into server/mc/authlib-injector.jar (SHA-256 checked),
+     the Java agent that makes the server authenticate players against Drasl.
 
 Re-running is safe: finished steps are skipped and properties are re-applied.
 
 Usage:
-  D:\\develop\\py-envs\\mc\\python.exe src/create_server.py
+  D:\\develop\\py-envs\\mc\\python.exe src/create_mc_server.py
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -39,6 +42,9 @@ NEOFORGE_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
 NEOFORGE_VERSIONS_API = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"
 MOJANG_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 
+AUTHLIB_INJECTOR_LATEST = "https://authlib-injector.yushi.moe/artifact/latest.json"
+AUTHLIB_INJECTOR_JAR = SERVER_DIR / "authlib-injector.jar"
+
 USER_AGENT = "mc-server-builder"
 INIT_TIMEOUT_SECONDS = 600
 
@@ -48,7 +54,7 @@ class BuildError(Exception):
 
 
 def log(message: str) -> None:
-    print(f"[create_server] {message}", flush=True)
+    print(f"[create_mc_server] {message}", flush=True)
 
 
 # --- network helpers ---------------------------------------------------------
@@ -84,7 +90,7 @@ def load_config() -> dict:
         raise BuildError(f"minecraft.version is not set in {CONFIG_PATH}")
     if loader.get("type") != "neoforge":
         raise BuildError(
-            f"loader.type is {loader.get('type')!r}; create_server.py supports only 'neoforge'"
+            f"loader.type is {loader.get('type')!r}; create_mc_server.py supports only 'neoforge'"
         )
     return config
 
@@ -322,6 +328,37 @@ def read_property(key: str) -> str | None:
 # --- main ----------------------------------------------------------------------------
 
 
+# --- authlib-injector -----------------------------------------------------------------------
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download_authlib_injector() -> None:
+    latest = fetch_json(AUTHLIB_INJECTOR_LATEST)
+    version, url, expected = latest["version"], latest["download_url"], latest["checksums"]["sha256"].lower()
+
+    if AUTHLIB_INJECTOR_JAR.exists() and _sha256(AUTHLIB_INJECTOR_JAR) == expected:
+        log(f"authlib-injector {version} is already in {AUTHLIB_INJECTOR_JAR}")
+        return
+
+    log(f"Downloading authlib-injector {version} from {url}")
+    SERVER_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = AUTHLIB_INJECTOR_JAR.with_name(AUTHLIB_INJECTOR_JAR.name + ".part")
+    download(url, tmp)
+    actual = _sha256(tmp)
+    if actual != expected:
+        tmp.unlink()
+        raise BuildError(f"authlib-injector download has SHA-256 {actual}, expected {expected}")
+    tmp.replace(AUTHLIB_INJECTOR_JAR)
+    log(f"Saved {AUTHLIB_INJECTOR_JAR} (SHA-256 verified)")
+
+
 def main() -> int:
     try:
         config = load_config()
@@ -338,6 +375,7 @@ def main() -> int:
             level_name = read_property("level-name") or "world"
             if generate_world(java, neoforge_version, level_name):
                 apply_properties(config)  # re-apply in case the server rewrote the file
+        download_authlib_injector()
     except BuildError as error:
         log(f"ERROR: {error}")
         return 1

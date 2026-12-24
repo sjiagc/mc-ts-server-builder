@@ -4,7 +4,7 @@
 minecraft:
   version: "26.3"          # must be a released server version
   eula: true               # true = you accept the Minecraft EULA: https://aka.ms/MinecraftEULA
-                           # create_server.py writes eula=true only when this is true
+                           # create_mc_server.py writes eula=true only when this is true
 
   server:
     properties:            # written into server/mc/server.properties
@@ -19,7 +19,7 @@ minecraft:
 
 loader:
   type: neoforge           # one of: vanilla, paper, fabric, forge, neoforge
-                           # create_server.py supports only neoforge for now
+                           # create_mc_server.py supports only neoforge for now
   version: null            # loader build/version; ignored for vanilla
                            # null = latest stable loader build for minecraft.version above
 
@@ -35,12 +35,6 @@ auth_server:               # Drasl auth server, built by create_auth_server.py
     # Relative to the folder drasl.exe is started from (server/mc-auth-server).
     DataDirectory: "."
     StateDirectory: ./state
-
-ica:                       # intermediate CA that signs the server certificate (start-auth-server.ps1)
-                           # all three are required; relative paths are relative to the repo root
-  key: null   # ICA private key (PEM)
-  keyPasswordDpapiFile: null   # the key's password, encrypted with Windows DPAPI
-  cert: null   # ICA certificate (PEM)
 
 webServer:                 # nginx (create_web_server.py) and server/start-auth-server.ps1
   authPort: 20085          # HTTPS reverse proxy to Drasl
