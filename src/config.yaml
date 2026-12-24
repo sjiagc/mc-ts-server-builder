@@ -1,0 +1,27 @@
+# Configuration for mc-server-builder.
+# Where a field's comment gives null a meaning (e.g. loader.version), that meaning applies.
+
+minecraft:
+  version: "26.3"          # must be a released server version
+  eula: true               # true = you accept the Minecraft EULA: https://aka.ms/MinecraftEULA
+                           # create_server.py writes eula=true only when this is true
+
+  server:
+    properties:            # written into server/mc/server.properties
+      level-name: green-hill
+      max-players: 20
+      motd: Green Hill
+      online-mode: true
+      enable-rcon: true
+      rcon.port: 20075
+      rcon.password: "123456a"
+      server-port: 20065   # the game port key is server-port, not server.port
+
+loader:
+  type: neoforge           # one of: vanilla, paper, fabric, forge, neoforge
+                           # create_server.py supports only neoforge for now
+  version: null            # loader build/version; ignored for vanilla
+                           # null = latest stable loader build for minecraft.version above
+
+tools: {}                  # other tools, as name: version pairs, e.g.
+                           #   mcrcon: "0.7.2"
