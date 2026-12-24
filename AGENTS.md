@@ -20,7 +20,10 @@ Guidance for AI coding agents (Claude Code, Codex, Copilot, etc.) working in thi
 | `src/requirements.txt` | Python dependencies |
 | `src/config.yaml` | Minecraft, loader and tool versions; EULA acceptance; `server.properties` values |
 | `src/create_server.py` | Builds a NeoForge server in `server/mc` from `config.yaml` |
+| `src/create_auth_server.py` | Builds the Drasl auth server into `server/mc-auth-server` from `config.yaml` |
 | `server/mc/` | Generated server (git-ignored) |
+| `server/build/drasl/` | Drasl source clone used for the build (git-ignored) |
+| `server/mc-auth-server/` | Built Drasl auth server and its `config.toml` (git-ignored) |
 
 Keep code in the folder that matches its role. Put logic that both `client/` and `server/` use in `src/`; don't copy it into each.
 
@@ -53,6 +56,9 @@ D:\develop\py-envs\mc\python.exe -m pip install -r src/requirements.txt
 # lint / format
 # create or update the server in server/mc (safe to re-run)
 D:\develop\py-envs\mc\python.exe src/create_server.py
+
+# build the Drasl auth server into server/mc-auth-server (needs git, go, npm, node, gcc on PATH)
+D:\develop\py-envs\mc\python.exe src/create_auth_server.py
 
 # run locally
 ```

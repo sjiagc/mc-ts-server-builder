@@ -23,5 +23,18 @@ loader:
   version: null            # loader build/version; ignored for vanilla
                            # null = latest stable loader build for minecraft.version above
 
-tools: {}                  # other tools, as name: version pairs, e.g.
+auth_server:               # Drasl auth server, built by create_auth_server.py
+  repository: https://github.com/unmojang/drasl
+  version: null            # release tag, e.g. "v4.0.2"; null = latest release tag (highest vX.Y.Z)
+  config:                  # top-level keys written into server/mc-auth-server/config.toml
+    Domain: localhost
+    BaseURL: http://localhost:25585
+    ListenAddress: 127.0.0.1:25585
+    DefaultAdmins:
+      - mcgm
+    # Relative to the folder drasl.exe is started from (server/mc-auth-server).
+    DataDirectory: "."
+    StateDirectory: ./state
+
+tools: {}                # other tools, as name: version pairs, e.g.
                            #   mcrcon: "0.7.2"
