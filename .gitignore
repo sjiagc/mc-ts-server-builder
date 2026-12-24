@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Build output
+build/
+dist/
+out/
+
+# Generated Minecraft server files
+*.jar
+world/
+world_nether/
+world_the_end/
+logs/
+crash-reports/
+libraries/
+eula.txt
+usercache.json
+banned-ips.json
+banned-players.json
+ops.json
+whitelist.json
+
+# Secrets
+.env
+*.env
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store

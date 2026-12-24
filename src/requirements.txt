@@ -1,0 +1,9 @@
+# Python dependencies for mc-server-builder.
+# Target: Python 3.15 (conda env "mc" at D:\develop\py-envs\mc)
+#
+# Install:
+#   D:\develop\py-envs\mc\python.exe -m pip install -r src/requirements.txt
+#
+# One package per line, with a version spec, e.g.:
+#   requests>=2.32
+pyyaml>=6.0

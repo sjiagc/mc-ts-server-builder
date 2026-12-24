@@ -1,0 +1,13 @@
+# Version configuration for mc-server-builder.
+# Where a field's comment gives null a meaning (e.g. loader.version), that meaning applies.
+
+minecraft:
+  version: "26.3"          # must be a released server version
+
+loader:
+  type: neoforge           # one of: vanilla, paper, fabric, forge, neoforge
+  version: null            # loader build/version; ignored for vanilla
+                           # null = latest stable loader build for minecraft.version above
+
+tools: {}                  # other tools, as name: version pairs, e.g.
+                           #   mcrcon: "0.7.2"
