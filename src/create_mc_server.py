@@ -1,15 +1,15 @@
-"""Create a NeoForge Minecraft server in server/mc, configured from src/config.yaml.
+"""Create a NeoForge Minecraft server in installation.server (default server/mc), configured from src/config.yaml.
 
 Steps:
   1. Resolve the NeoForge version (latest stable for the Minecraft version if not set).
   2. Check that the java on PATH meets the Minecraft version's requirement.
-  3. Download the NeoForge installer into server/mc and install the server there.
+  3. Download the NeoForge installer into the server folder and install the server there.
   4. Run the server once to generate eula.txt.
   5. Accept the EULA (only if minecraft.eula is true in config.yaml).
   6. Write minecraft.server.properties from config.yaml into server.properties.
   7. Start the server once and stop it, to generate the world and the full
      server.properties, then re-apply the configured properties.
-  8. Download the latest authlib-injector into server/mc/authlib-injector.jar (SHA-256 checked),
+  8. Download the latest authlib-injector into <server>/authlib-injector.jar (SHA-256 checked),
      the Java agent that makes the server authenticate players against Drasl.
 
 Re-running is safe: finished steps are skipped and properties are re-applied.
@@ -33,17 +33,17 @@ from pathlib import Path
 
 import yaml
 
-SRC_DIR = Path(__file__).resolve().parent
-ROOT_DIR = SRC_DIR.parent
-CONFIG_PATH = SRC_DIR / "config.yaml"
-SERVER_DIR = ROOT_DIR / "server" / "mc"
+from installation import CONFIG_PATH, installation_dirs
+
+# Set from installation.server in config.yaml by configure().
+SERVER_DIR = Path()
+AUTHLIB_INJECTOR_JAR = Path()
 
 NEOFORGE_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
 NEOFORGE_VERSIONS_API = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"
 MOJANG_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 
 AUTHLIB_INJECTOR_LATEST = "https://authlib-injector.yushi.moe/artifact/latest.json"
-AUTHLIB_INJECTOR_JAR = SERVER_DIR / "authlib-injector.jar"
 
 USER_AGENT = "mc-server-builder"
 INIT_TIMEOUT_SECONDS = 600
@@ -258,7 +258,7 @@ def generate_world(java: str, neoforge_version: str, level_name: str) -> bool:
     log(f"Starting the server once to generate world '{level_name}' (it stops itself)")
     _run_server(_server_command(java, neoforge_version), True, "initial start")
     if not (SERVER_DIR / level_name).exists():
-        raise BuildError(f"The server did not generate world '{level_name}'; see server/mc/logs/latest.log")
+        raise BuildError(f"The server did not generate world '{level_name}'; see {SERVER_DIR / 'logs' / 'latest.log'}")
     return True
 
 
@@ -359,9 +359,16 @@ def download_authlib_injector() -> None:
     log(f"Saved {AUTHLIB_INJECTOR_JAR} (SHA-256 verified)")
 
 
+def configure(config: dict) -> None:
+    global SERVER_DIR, AUTHLIB_INJECTOR_JAR
+    SERVER_DIR = installation_dirs(config)["server"]
+    AUTHLIB_INJECTOR_JAR = SERVER_DIR / "authlib-injector.jar"
+
+
 def main() -> int:
     try:
         config = load_config()
+        configure(config)
         minecraft_version = str(config["minecraft"]["version"])
         neoforge_version = resolve_neoforge_version(minecraft_version, config["loader"].get("version"))
         log(f"Minecraft {minecraft_version}, NeoForge {neoforge_version}")

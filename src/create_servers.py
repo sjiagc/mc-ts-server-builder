@@ -1,16 +1,17 @@
-"""Build everything in server/: the Minecraft server, the Drasl auth server and nginx, and start-servers.ps1.
+"""Build everything: the Minecraft server, the Drasl auth server and nginx, the mods, and the start/stop scripts.
 
 Steps:
-  1. Run create_mc_server.py, create_auth_server.py and create_web_server.py, in that order,
-     stopping at the first that fails.
-     (create_mc_server.py also downloads authlib-injector into server/mc/authlib-injector.jar.)
+  1. Run create_mc_server.py, create_auth_server.py, create_web_server.py and setup_mods.py, in
+     that order, stopping at the first that fails. They install into the folders in the
+     installation section of src/config.yaml (create_mc_server.py also downloads authlib-injector).
   2. Write subnet and webServer into server/server-config.yaml, for start-servers.ps1:
        subnet             the subnet to find this machine's IP in (default 192.168.1.0/24;
                           an existing value is kept when this script re-runs)
        webServer.authPort copied from src/config.yaml
      Other sections, such as ica (added by create_web_server.py), are copied unchanged.
   3. Write server/start-servers.ps1, which starts the auth server and then the Minecraft server
-     (see its help).
+     (see its help). The paths to installation.server and installation.authServer are written
+     into it, relative to server/: re-run this script after changing them.
   4. Write server/stop-servers.ps1, which stops them in reverse order: the Minecraft server (over
      RCON, so it saves first), then the auth server through stop-auth-server.ps1.
 
@@ -28,17 +29,15 @@ from pathlib import Path
 import yaml
 
 from create_web_server import SERVER_CONFIG_HEADER, load_config, split_server_config, web_server_settings
+from installation import ROOT_DIR, SERVERS_DIR, SRC_DIR, installation_dirs, windows_relative
 
-SRC_DIR = Path(__file__).resolve().parent
-ROOT_DIR = SRC_DIR.parent
-SERVER_DIR = ROOT_DIR / "server"
-MC_DIR = SERVER_DIR / "mc"
+SERVER_DIR = SERVERS_DIR  # start-servers.ps1, stop-servers.ps1, server-config.yaml, lastIp
 SERVER_CONFIG = SERVER_DIR / "server-config.yaml"
 START_SCRIPT = SERVER_DIR / "start-servers.ps1"
 OLD_START_SCRIPT = SERVER_DIR / "start-server.ps1"  # the name before start-servers.ps1
 STOP_SCRIPT = SERVER_DIR / "stop-servers.ps1"
 
-STEPS = ["create_mc_server.py", "create_auth_server.py", "create_web_server.py"]
+STEPS = ["create_mc_server.py", "create_auth_server.py", "create_web_server.py", "setup_mods.py"]
 DEFAULT_SUBNET = "192.168.1.0/24"
 
 
@@ -94,9 +93,18 @@ def write_server_config() -> None:
 # --- 3. start-servers.ps1 ----------------------------------------------------------------------
 
 
+def _fill(template: str) -> str:
+    """Write the installation folders, relative to server/, into a script template."""
+    dirs = installation_dirs(load_config())
+    for name, path in (("MC_DIR", dirs["server"]), ("AUTH_DIR", dirs["authServer"])):
+        # Values go into single-quoted PowerShell strings: double any quote.
+        template = template.replace(f"@@{name}@@", windows_relative(path, SERVER_DIR).replace("'", "''"))
+    return template
+
+
 def write_start_script() -> None:
     # BOM: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
-    START_SCRIPT.write_text(START_SCRIPT_TEMPLATE, encoding="utf-8-sig", newline="\r\n")
+    START_SCRIPT.write_text(_fill(START_SCRIPT_TEMPLATE), encoding="utf-8-sig", newline="\r\n")
     log(f"Wrote {START_SCRIPT}")
     if OLD_START_SCRIPT.exists():
         OLD_START_SCRIPT.unlink()
@@ -114,7 +122,7 @@ Reads subnet and webServer.authPort from server-config.yaml, next to this script
 1. Finds this machine's IP address in the subnet.
 2. Compares it with the IP in lastIp, saved by the last successful start.
 3. If the IP changed (or there is no lastIp yet): sets server-ip in mc\server.properties.
-4. Sets Drasl's BaseURL (https://<IP>:<authPort>) and Domain (<IP>) in mc-auth-server\config.toml,
+4. Sets Drasl's BaseURL (https://<IP>:<authPort>) and Domain (<IP>) in <authServer>\drasl\config.toml,
    the address Drasl gives authlib-injector and clients. If that changed, a running Drasl is
    stopped so it restarts with it. This runs every time, since create_auth_server.py writes the
    config.yaml values back.
@@ -145,14 +153,16 @@ $ErrorActionPreference = 'Stop'
 $ServerDir = $PSScriptRoot
 $ServerConfig = Join-Path $ServerDir 'server-config.yaml'
 $LastIpFile = Join-Path $ServerDir 'lastIp'
-$StartAuthScript = Join-Path $ServerDir 'start-auth-server.ps1'
-$McDir = Join-Path $ServerDir 'mc'
+# installation.server and installation.authServer, written in by create_servers.py.
+$McDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@MC_DIR@@'))
+$AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
+$StartAuthScript = Join-Path $AuthDir 'start-auth-server.ps1'
 $ServerProperties = Join-Path $McDir 'server.properties'
 $UserJvmArgs = Join-Path $McDir 'user_jvm_args.txt'
 $RunBat = Join-Path $McDir 'run.bat'
 $AuthlibInjector = Join-Path $McDir 'authlib-injector.jar'  # downloaded by create_mc_server.py
-$DraslConfig = Join-Path $ServerDir 'mc-auth-server\config.toml'
-$DraslExe = Join-Path $ServerDir 'mc-auth-server\drasl.exe'
+$DraslConfig = Join-Path $AuthDir 'drasl\config.toml'
+$DraslExe = Join-Path $AuthDir 'drasl\drasl.exe'
 
 function Write-Step([string]$Message) { Write-Host "[start-servers] $Message" }
 
@@ -374,7 +384,7 @@ exit $code
 
 def write_stop_script() -> None:
     # BOM: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
-    STOP_SCRIPT.write_text(STOP_SCRIPT_TEMPLATE, encoding="utf-8-sig", newline="\r\n")
+    STOP_SCRIPT.write_text(_fill(STOP_SCRIPT_TEMPLATE), encoding="utf-8-sig", newline="\r\n")
     log(f"Wrote {STOP_SCRIPT}")
 
 
@@ -402,8 +412,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $ServerDir = $PSScriptRoot
-$ServerProperties = Join-Path $ServerDir 'mc\server.properties'
-$StopAuthScript = Join-Path $ServerDir 'stop-auth-server.ps1'
+# installation.server and installation.authServer, written in by create_servers.py.
+$McDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@MC_DIR@@'))
+$AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
+$ServerProperties = Join-Path $McDir 'server.properties'
+$StopAuthScript = Join-Path $AuthDir 'stop-auth-server.ps1'
 $StopTimeoutSeconds = 60
 
 function Write-Step([string]$Message) { Write-Host "[stop-servers] $Message" }

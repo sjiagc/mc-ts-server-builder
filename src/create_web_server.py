@@ -1,31 +1,33 @@
-"""Set up nginx in server/nginx: TLS in front of the Drasl auth server, and a web server for server/www.
+"""Set up nginx under <authServer>: TLS in front of the Drasl auth server, and a web server for <authServer>/www.
+
+<authServer> is installation.authServer in src/config.yaml (default server/auth-server).
 
 Steps:
   1. Find the latest stable nginx version on nginx.org.
-  2. Download the Windows zip into server/build and extract it into server/nginx.
-  3. Write server/nginx/conf/nginx.conf with two TLS servers, on the ports in the webServer
+  2. Download the Windows zip into build/ and extract it into <authServer>/nginx.
+  3. Write <authServer>/nginx/conf/nginx.conf with two TLS servers, on the ports in the webServer
      section of src/config.yaml:
        - webServer.authPort (default 20085): reverse proxy to Drasl, at the ListenAddress in
          auth_server.config.
-       - webServer.webPort (default 20095): serves server/www with directory listing on.
+       - webServer.webPort (default 20095): serves <authServer>/www with directory listing on.
      Both use the server key and certificate at the predefined paths
-     server/nginx/certs/server.key and server/nginx/certs/server.crt.
-  4. Write server/start-auth-server.ps1, which takes an optional IP to listen on and:
+     <authServer>/nginx/certs/server.key and server.crt. The current listen IP is kept.
+  4. Write <authServer>/start-auth-server.ps1, which takes an optional IP to listen on and:
        - with an IP: generates server.key and server.crt (full chain), signed by the ICA (with
-         openssl), into server/nginx/certs, and sets that IP in the listen lines of nginx.conf;
+         openssl), into <authServer>/nginx/certs, and sets that IP in the listen lines of nginx.conf;
          without one: keeps the key, certificate and listen IP it has;
-       - starts Drasl, and starts nginx (restarting it if it was given an IP);
+       - starts Drasl (<authServer>/drasl), and starts nginx (restarting it if given an IP);
        - checks that both ports answer over TLS 1.3 with that certificate.
-     Deciding whether the IP changed is up to the caller (server/start-server.ps1).
+     Deciding whether the IP changed is up to the caller (server/start-servers.ps1).
      The webServer settings, Drasl's ListenAddress and the openssl path are written into it; it
      does not read config.yaml. Re-run this script after changing them. The ICA paths are read
      at run time from server/server-config.yaml.
+  5. Write <authServer>/stop-auth-server.ps1, which stops what the start script started, in
+     reverse order: nginx (graceful quit, forced after 15s), then Drasl.
   6. Add an ica section with null values to server/server-config.yaml if it has none; set the
      ICA paths there. An existing ica section is kept as it is.
-  5. Write server/stop-auth-server.ps1, which stops what the start script started, in reverse
-     order: nginx (graceful quit, forced after 15s), then Drasl.
 
-server/nginx/conf/nginx.conf is generated: change the settings below (or NGINX_CONF) instead.
+<authServer>/nginx/conf/nginx.conf is generated: change the settings below (or NGINX_CONF) instead.
 
 Start everything with:
   powershell -ExecutionPolicy Bypass -File server\\start-auth-server.ps1 <IP>
@@ -48,18 +50,33 @@ from pathlib import Path
 
 import yaml
 
-SRC_DIR = Path(__file__).resolve().parent
-ROOT_DIR = SRC_DIR.parent
-CONFIG_PATH = SRC_DIR / "config.yaml"
-BUILD_DIR = ROOT_DIR / "server" / "build"
-NGINX_DIR = ROOT_DIR / "server" / "nginx"
-CERTS_DIR = NGINX_DIR / "certs"
-SERVER_KEY = CERTS_DIR / "server.key"
-SERVER_CERT = CERTS_DIR / "server.crt"
-WWW_DIR = ROOT_DIR / "server" / "www"
-START_SCRIPT = ROOT_DIR / "server" / "start-auth-server.ps1"
-STOP_SCRIPT = ROOT_DIR / "server" / "stop-auth-server.ps1"
-SERVER_CONFIG = ROOT_DIR / "server" / "server-config.yaml"
+from installation import BUILD_DIR, CONFIG_PATH, SERVERS_DIR, installation_dirs, windows_relative
+
+SERVER_CONFIG = SERVERS_DIR / "server-config.yaml"
+# The auth scripts' location before installation.authServer existed; removed when regenerating.
+OLD_SCRIPTS = [SERVERS_DIR / "start-auth-server.ps1", SERVERS_DIR / "stop-auth-server.ps1"]
+
+# Set from installation.authServer in config.yaml by configure().
+AUTH_DIR = Path()
+NGINX_DIR = Path()
+CERTS_DIR = Path()
+SERVER_KEY = Path()
+SERVER_CERT = Path()
+WWW_DIR = Path()
+START_SCRIPT = Path()
+STOP_SCRIPT = Path()
+
+
+def configure(config: dict) -> None:
+    global AUTH_DIR, NGINX_DIR, CERTS_DIR, SERVER_KEY, SERVER_CERT, WWW_DIR, START_SCRIPT, STOP_SCRIPT
+    AUTH_DIR = installation_dirs(config)["authServer"]
+    NGINX_DIR = AUTH_DIR / "nginx"
+    CERTS_DIR = NGINX_DIR / "certs"
+    SERVER_KEY = CERTS_DIR / "server.key"
+    SERVER_CERT = CERTS_DIR / "server.crt"
+    WWW_DIR = AUTH_DIR / "www"
+    START_SCRIPT = AUTH_DIR / "start-auth-server.ps1"
+    STOP_SCRIPT = AUTH_DIR / "stop-auth-server.ps1"
 
 # nginx settings. Both servers are TLS only; their ports are in the webServer section of config.yaml.
 DEFAULT_LISTEN_IP = "127.0.0.1"  # for a new nginx.conf; start-auth-server.ps1 sets the IP it is given
@@ -200,7 +217,7 @@ NGINX_CONF = """\
 # Generated by src/create_web_server.py. Changes here are overwritten.
 #
 # Relative paths: nginx resolves ssl_certificate* against the conf folder,
-# and root against its prefix, the folder nginx.exe is started from (server/nginx).
+# and root against its prefix, the folder nginx.exe is started from (<authServer>/nginx).
 
 worker_processes  1;
 
@@ -249,7 +266,7 @@ http {{
         }}
     }}
 
-    # Web content: server/www, with directory listing.
+    # Web content: <authServer>/www, with directory listing.
     server {{
         listen       {web_listen} ssl;
         http2        on;
@@ -325,6 +342,7 @@ def write_start_script(settings: dict, upstream: str) -> None:
         "CERT_VALIDITY_YEARS": str(settings["certValidityYears"]),
         "DRASL_HOST": drasl_host,
         "DRASL_PORT": drasl_port,
+        "SERVER_CONFIG_REL": windows_relative(SERVER_CONFIG, START_SCRIPT.parent),
     }
     text = START_SCRIPT_TEMPLATE
     for name, value in values.items():
@@ -347,9 +365,10 @@ START_SCRIPT_TEMPLATE = r'''# Generated by src/create_web_server.py. Changes her
 Starts the Drasl auth server behind nginx, listening on the given IP.
 
 .DESCRIPTION
-The ICA paths (ica.key, ica.keyPasswordDpapiFile, ica.cert) are read from server-config.yaml,
-next to this script; they are needed only with -ListenIp. Set them there (create_web_server.py
-adds the section with null values); relative paths are relative to this script's folder. The other settings (webServer, auth_server.config.ListenAddress) were taken from
+The ICA paths (ica.key, ica.keyPasswordDpapiFile, ica.cert) are read from server-config.yaml
+(@@SERVER_CONFIG_REL@@ from this script); they are needed only with -ListenIp. Set them there
+(create_web_server.py adds the section with null values); relative paths are relative to that
+file's folder. The other settings (webServer, auth_server.config.ListenAddress) were taken from
 src/config.yaml when create_web_server.py generated this script: re-run it after changing them.
 
 With -ListenIp (the IP changed, or the first start):
@@ -397,14 +416,14 @@ $DraslHost = '@@DRASL_HOST@@'
 $DraslPort = @@DRASL_PORT@@
 
 $ServerDir = $PSScriptRoot
-$ServerConfig = Join-Path $ServerDir 'server-config.yaml'  # holds the ICA paths
+$ServerConfig = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@SERVER_CONFIG_REL@@'))  # holds the ICA paths
 $NginxDir = Join-Path $ServerDir 'nginx'
 $NginxExe = Join-Path $NginxDir 'nginx.exe'
 $NginxConf = Join-Path $NginxDir 'conf\nginx.conf'
 $CertsDir = Join-Path $NginxDir 'certs'
 $ServerKey = Join-Path $CertsDir 'server.key'
 $ServerCert = Join-Path $CertsDir 'server.crt'
-$DraslDir = Join-Path $ServerDir 'mc-auth-server'
+$DraslDir = Join-Path $ServerDir 'drasl'
 $DraslExe = Join-Path $DraslDir 'drasl.exe'
 $DraslLogDir = Join-Path $DraslDir 'logs'
 
@@ -561,7 +580,7 @@ if (-not $newIp) {
     }
     function Resolve-ConfigPath([string]$Value) {
         $path = [Environment]::ExpandEnvironmentVariables($Value)
-        if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $ServerDir $path }
+        if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path (Split-Path $ServerConfig -Parent) $path }
         return [System.IO.Path]::GetFullPath($path)
     }
     $IcaKey = Resolve-ConfigPath $configValues['ica.key']
@@ -822,7 +841,7 @@ $ErrorActionPreference = 'Stop'
 $ServerDir = $PSScriptRoot
 $NginxDir = Join-Path $ServerDir 'nginx'
 $NginxExe = Join-Path $NginxDir 'nginx.exe'
-$DraslExe = Join-Path $ServerDir 'mc-auth-server\drasl.exe'
+$DraslExe = Join-Path $ServerDir 'drasl\drasl.exe'
 
 function Write-Step([string]$Message) { Write-Host "[stop-auth-server] $Message" }
 
@@ -949,16 +968,21 @@ def main() -> int:
         log("ERROR: create_web_server.py installs the Windows build of nginx; run it on Windows")
         return 1
     try:
+        config = load_config()
+        configure(config)
         version = latest_nginx_version()
         log(f"nginx {version}")
         install_nginx(version)
-        config = load_config()
         settings = web_server_settings(config)
         upstream = drasl_upstream(config)
         write_nginx_conf(settings, upstream)
         write_stop_script()
         write_start_script(settings, upstream)
         ensure_ica_section()
+        for old in OLD_SCRIPTS:
+            if old.exists() and old not in (START_SCRIPT, STOP_SCRIPT):
+                old.unlink()
+                log(f"Removed {old} (now in {AUTH_DIR})")
     except BuildError as error:
         log(f"ERROR: {error}")
         return 1

@@ -1,6 +1,11 @@
 # Configuration for mc-server-builder.
 # Where a field's comment gives null a meaning (e.g. loader.version), that meaning applies.
 
+installation:              # where things are installed; relative paths are relative to the repo root
+  client: client           # the Minecraft client
+  server: server/mc        # the Minecraft server (create_mc_server.py)
+  authServer: server/auth-server   # drasl/, nginx/, www/, start-auth-server.ps1, stop-auth-server.ps1
+
 minecraft:
   version: "26.3"          # must be a released server version
   eula: true               # true = you accept the Minecraft EULA: https://aka.ms/MinecraftEULA
@@ -40,3 +45,15 @@ webServer:                 # nginx (create_web_server.py) and server/start-auth-
   authPort: 20085          # HTTPS reverse proxy to Drasl
   webPort: 20095           # HTTPS web content from server/www
   certValidityYears: 5     # validity of the generated server certificate (capped at the ICA's expiry)
+
+mods:                      # Modrinth projects (https://modrinth.com) for setup_mods.py, which takes
+                           # the latest release for minecraft.version and loader.type. Each entry:
+                           #   name:   Modrinth project slug (as in modrinth.com/mod/<slug>) or project id
+                           #   client: true to put it in the client modpack, <authServer>/www/modpack/<minecraft.version>
+                           #   server: true to install it into <server>/mods
+  - name: worldedit        # server-side only: players use it on the server without installing it
+    client: false
+    server: true
+  - name: journeymap       # client map; on the server too for its server-side settings
+    client: true
+    server: true

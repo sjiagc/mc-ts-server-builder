@@ -15,11 +15,7 @@ out/
 
 # Generated Minecraft server files
 server/mc/
-server/build/
-server/mc-auth-server/
-server/nginx/
-server/start-auth-server.ps1
-server/stop-auth-server.ps1
+server/auth-server/
 server/lastIp
 server/server-config.yaml
 server/start-servers.ps1

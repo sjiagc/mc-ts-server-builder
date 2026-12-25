@@ -1,17 +1,19 @@
-"""Build the Drasl auth server into server/mc-auth-server, configured from src/config.yaml.
+"""Build the Drasl auth server into <authServer>/drasl, configured from src/config.yaml.
+
+<authServer> is installation.authServer in config.yaml (default server/auth-server).
 
 Steps:
   1. Resolve the Drasl release tag (latest vX.Y.Z tag if auth_server.version is null).
-  2. Clone the repository at that tag into server/build/drasl (or update an existing clone).
+  2. Clone the repository at that tag into build/drasl (or update an existing clone).
   3. Build it with the go, npm and node on PATH (cgo also needs gcc, for SQLite):
        npm ci -> swag (swagger.json) -> node esbuild.config.js -> go build
   4. Copy the binary, LICENSE and the assets, view, public and locales folders
-     into server/mc-auth-server.
-  5. Create server/mc-auth-server/config.toml from Drasl's example if it is missing,
+     into <authServer>/drasl.
+  5. Create <authServer>/drasl/config.toml from Drasl's example if it is missing,
      and set the top-level keys listed in auth_server.config (Domain, DefaultAdmins...).
 
-Start Drasl from server/mc-auth-server, since DataDirectory and StateDirectory are relative:
-  cd server/mc-auth-server
+Start Drasl from <authServer>/drasl, since DataDirectory and StateDirectory are relative:
+  cd server/auth-server/drasl
   .\\drasl.exe -config config.toml
 
 Re-running is safe: config.toml and Drasl's state are kept; build output is replaced.
@@ -32,11 +34,12 @@ from pathlib import Path
 
 import yaml
 
-SRC_DIR = Path(__file__).resolve().parent
-ROOT_DIR = SRC_DIR.parent
-CONFIG_PATH = SRC_DIR / "config.yaml"
-BUILD_DIR = ROOT_DIR / "server" / "build" / "drasl"
-OUTPUT_DIR = ROOT_DIR / "server" / "mc-auth-server"
+from installation import BUILD_DIR as BUILD_ROOT
+from installation import CONFIG_PATH, ROOT_DIR, installation_dirs
+
+BUILD_DIR = BUILD_ROOT / "drasl"
+# Set from installation.authServer in config.yaml by load_config().
+OUTPUT_DIR = Path()
 
 BINARY = "drasl.exe" if os.name == "nt" else "drasl"
 # What Drasl's `make install` installs, besides the binary.
@@ -77,8 +80,10 @@ def require_tool(name: str) -> str:
 
 
 def load_config() -> dict:
+    global OUTPUT_DIR
     with open(CONFIG_PATH, encoding="utf-8") as f:
         config = yaml.safe_load(f) or {}
+    OUTPUT_DIR = installation_dirs(config)["authServer"] / "drasl"
     auth = config.get("auth_server") or {}
     if not auth.get("repository"):
         raise BuildError(f"auth_server.repository is not set in {CONFIG_PATH}")
