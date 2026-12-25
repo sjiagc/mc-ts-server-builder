@@ -58,7 +58,11 @@ mods:                      # mods for setup_mods.py: from Modrinth (https://modr
                            #   name:   Modrinth project slug (as in modrinth.com/mod/<slug>) or project id;
                            #           for a mod with src, just a display name (optional)
                            #   client: true to put it in the client modpack, <authServer>/www/modpack/<minecraft.version>
-                           #   server: true to install it into <server>/mods
+                           #           (default false)
+                           #   server: true to install it into <server>/mods (default false)
+                           #   admin:  true for a client mod only admins get: it goes into the admin modpack,
+                           #           <authServer>/www/modpack/<minecraft.version>-admin, which has every
+                           #           client mod, and not into the players' one (default false)
                            #   src:    build it from source instead of downloading it from Modrinth:
                            #     repo:   git repository; built with its Gradle wrapper (gradlew build, then
                            #             gradlew publish), with mvn_repo=<build/mvn-repo> in local.properties
@@ -68,7 +72,6 @@ mods:                      # mods for setup_mods.py: from Modrinth (https://modr
                            #   A mod with src may be neither client nor server: it is then only built and published.
   - id: worldedit
     name: worldedit        # server-side only: players use it on the server without installing it
-    client: false
     server: true
   - id: journeymap
     name: journeymap       # client map; on the server too for its server-side settings
@@ -94,3 +97,10 @@ mods:                      # mods for setup_mods.py: from Modrinth (https://modr
     src:
       repo: https://github.com/sjiagc/mc-ts-blocks.git
       deps: [ts_common]
+  - id: advanced-xray
+    name: Advanced XRay
+    client: true
+    admin: true
+    src:
+      repo: https://github.com/sjiagc/mc-ts-xray.git
+      branch: ts/release

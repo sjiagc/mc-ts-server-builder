@@ -18,8 +18,9 @@ Steps:
        b. Set mvn_repo=<build/mvn-repo> in local.properties in the clone's folder, so the mod
           can publish to that local Maven repository and build against its deps published there.
        c. Build it (gradlew build) and publish it (gradlew publish), with the JDK at JAVA_HOME
-          or on PATH. The mod's jar is the one in build/libs without a classifier (not -sources,
-          -javadoc, -dev...).
+          or on PATH. The mod's jar is the NeoForge mod (it has META-INF/neoforge.mods.toml)
+          without a classifier (not -sources, -javadoc, -dev...) in build/libs, or in a
+          subproject's build/libs (e.g. neoforge/build/libs in a multi-loader project).
      They are rebuilt on every run. A mod with src may be neither client nor server: then it is
      only built and published, for other mods to build against.
   4. Mods with server: true are copied into <server>/mods. Jars this script copied there before
@@ -27,7 +28,8 @@ Steps:
      other jars in <server>/mods are left alone. The list is kept in
      <server>/mods/.mc-server-builder-mods.json.
   5. Mods with client: true make up the modpack in <authServer>/www/modpack/<minecraft.version>/,
-     rebuilt on each run:
+     rebuilt on each run, without the mods with admin: true; <minecraft.version>-admin/ has the
+     same with every client mod, admin ones included, for admins:
        mods/                 the client mod jars
        modpack.json          an index: Minecraft and loader versions, and each mod's file,
                              version, size and SHA-512
@@ -72,6 +74,7 @@ GRADLEW = "gradlew.bat" if os.name == "nt" else "gradlew"
 DEFAULT_BRANCH = "main"
 # Jars in build/libs that are not the mod itself.
 CLASSIFIER_JARS = re.compile(r"-(sources|javadoc|dev|slim|api|all|shadow|test-?fixtures|tests?)\.jar$")
+NEOFORGE_MODS_TOML = "META-INF/neoforge.mods.toml"
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -152,9 +155,11 @@ def validate_mods(mods: list) -> None:
         if mod_id in ids:
             raise BuildError(f"The id {mod_id} is used twice in mods")
         ids.add(mod_id)
-        for side in ("client", "server"):
-            if not isinstance(mod.get(side, False), bool):
-                raise BuildError(f"{where}: {side} must be true or false")
+        for field in ("client", "server", "admin"):
+            if not isinstance(mod.get(field, False), bool):
+                raise BuildError(f"{where}: {field} must be true or false")
+        if mod.get("admin") and not mod.get("client"):
+            raise BuildError(f"{where}: admin: true is for client mods; set client: true too")
 
         src = mod.get("src")
         if src is None:
@@ -237,6 +242,7 @@ def resolve(mod: dict, minecraft_version: str, loader: str) -> dict:
         "sha512": file["hashes"]["sha512"],
         "client": bool(mod.get("client")),
         "server": bool(mod.get("server")),
+        "admin": bool(mod.get("admin")),
         "required": [d["project_id"] for d in version["dependencies"]
                      if d["dependency_type"] == "required" and d.get("project_id")],
     }
@@ -333,7 +339,12 @@ def checkout_source(git: str, mod: dict, clone: Path) -> str:
         else:
             run([git, "fetch", "--depth", "1", "origin", ref], clone, f"Fetching branch {ref}")
             run([git, "checkout", "--force", "-B", ref, "FETCH_HEAD"], clone, f"Checking out {ref}")
-        run([git, "clean", "-fdx"], clone, "Cleaning the clone")  # old build output too
+        try:
+            run([git, "clean", "-fdx"], clone, "Cleaning the clone")  # old build output too
+        except BuildError:
+            # Usually a folder another program (an editor, Explorer) has open. The build replaces its
+            # output, and mod_jar() refuses to choose between an old and a new jar.
+            log(f"WARNING: could not remove everything in {clone} (is it open in another program?); building anyway")
     else:
         if clone.exists():
             raise BuildError(f"{clone} exists but is not a git clone; delete it and re-run")
@@ -356,12 +367,26 @@ def write_local_properties(clone: Path) -> None:
     log(f"Wrote {line} into {path}")
 
 
+def _is_neoforge_mod(jar: Path) -> bool:
+    try:
+        with zipfile.ZipFile(jar) as zf:
+            return NEOFORGE_MODS_TOML in zf.namelist()
+    except zipfile.BadZipFile:
+        return False
+
+
 def mod_jar(mod_id: str, clone: Path) -> Path:
-    libs = clone / "build" / "libs"
-    jars = sorted(p for p in libs.glob("*.jar") if not CLASSIFIER_JARS.search(p.name)) if libs.is_dir() else []
+    """The NeoForge mod jar the build made: in build/libs of the project or of a subproject
+    (e.g. neoforge/ in a multi-loader project), without a classifier, with a neoforge.mods.toml."""
+    candidates = sorted(
+        p for p in [*clone.glob("build/libs/*.jar"), *clone.glob("*/build/libs/*.jar")]
+        if not CLASSIFIER_JARS.search(p.name)
+    )
+    jars = [p for p in candidates if _is_neoforge_mod(p)]
     if len(jars) != 1:
-        found = ", ".join(p.name for p in jars) or "none"
-        raise BuildError(f"Expected one mod jar (without a classifier) in {libs} for {mod_id}; found {found}")
+        found = ", ".join(str(p.relative_to(clone)) for p in (jars or candidates)) or "no jars"
+        what = "NeoForge mod jars" if jars else f"jars, but none with {NEOFORGE_MODS_TOML}"
+        raise BuildError(f"Expected one NeoForge mod jar in {mod_id}'s build/libs folders; found {what}: {found}")
     return jars[0]
 
 
@@ -395,6 +420,7 @@ def build_from_source(git: str, mod: dict) -> dict:
         "sha512": hashlib.sha512(data).hexdigest(),
         "client": bool(mod.get("client")),
         "server": bool(mod.get("server")),
+        "admin": bool(mod.get("admin")),
         "src": {"repo": mod["src"]["repo"], "ref": commit},
         "path": jar,
     }
@@ -442,16 +468,20 @@ def _pack_name(config: dict) -> str:
     return str(motd or "Minecraft")
 
 
-def build_modpack(config: dict, mods: list[dict], jars: dict[str, Path], www_dir: Path, neoforge: str) -> None:
+def build_modpack(
+    config: dict, mods: list[dict], jars: dict[str, Path], www_dir: Path, neoforge: str, admin: bool = False,
+) -> None:
+    """Build the modpack in www/modpack/<version>, or the admin modpack in <version>-admin."""
     minecraft_version = str(config["minecraft"]["version"])
-    pack_dir = www_dir / "modpack" / minecraft_version
+    suffix = "-admin" if admin else ""
+    pack_dir = www_dir / "modpack" / f"{minecraft_version}{suffix}"
     if pack_dir.exists():
         shutil.rmtree(pack_dir)  # generated: rebuilt from config.yaml on every run
     (pack_dir / "mods").mkdir(parents=True)
     for mod in mods:
         shutil.copy2(jars[mod["file"]], pack_dir / "mods" / mod["file"])
 
-    name = _pack_name(config)
+    name = _pack_name(config) + (" (admin)" if admin else "")
     # A version id that changes exactly when the pack's contents change.
     pack_version = hashlib.sha256(
         json.dumps([neoforge] + sorted(m["sha512"] for m in mods)).encode()
@@ -491,15 +521,15 @@ def build_modpack(config: dict, mods: list[dict], jars: dict[str, Path], www_dir
         ],
         "dependencies": {"minecraft": minecraft_version, "neoforge": neoforge},
     }
-    file_name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or "modpack"
-    mrpack = pack_dir / f"{file_name}-{minecraft_version}.mrpack"
+    file_name = re.sub(r"[^A-Za-z0-9._-]+", "-", _pack_name(config)).strip("-") or "modpack"
+    mrpack = pack_dir / f"{file_name}-{minecraft_version}{suffix}.mrpack"
     with zipfile.ZipFile(mrpack, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("modrinth.index.json", json.dumps(mrpack_index, indent=2))
         # Mods built from source are not on Modrinth: launchers copy overrides/ into the instance.
         for mod in mods:
             if "src" in mod:
                 zf.write(jars[mod["file"]], f"overrides/mods/{mod['file']}")
-    log(f"Client modpack: {len(mods)} mods in {pack_dir} (and {mrpack.name})")
+    log(f"{'Admin' if admin else 'Client'} modpack: {len(mods)} mods in {pack_dir} (and {mrpack.name})")
 
 
 # --- main ------------------------------------------------------------------------------------------
@@ -534,7 +564,10 @@ def main() -> int:
         everything = sorted(resolved + built, key=lambda m: order[m["id"]])
 
         install_server_mods([m for m in everything if m["server"]], jars, server_dir)
-        build_modpack(config, [m for m in everything if m["client"]], jars, www_dir, neoforge)
+        client_mods = [m for m in everything if m["client"]]
+        # Players get the client mods without the admin ones; admins get all of them.
+        build_modpack(config, [m for m in client_mods if not m["admin"]], jars, www_dir, neoforge)
+        build_modpack(config, client_mods, jars, www_dir, neoforge, admin=True)
     except BuildError as error:
         log(f"ERROR: {error}")
         return 1
