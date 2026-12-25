@@ -288,7 +288,8 @@ def current_listen_host(conf: Path) -> str:
     """The host nginx.conf listens on now ("192.168.1.3" or "[::1]"), or DEFAULT_LISTEN_IP.
 
     start-auth-server.ps1 sets it, and start-servers.ps1 passes a new IP only when it changes
-    (server/lastIp), so regenerating nginx.conf must keep it.
+    (server/lastIp), so regenerating nginx.conf must keep it. Read it before install_nginx:
+    an nginx install or upgrade replaces nginx.conf with the stock one from the zip.
     """
     if conf.exists():
         match = re.search(r"^\s*listen\s+(\S+):\d+\s+ssl\s*;", conf.read_text(encoding="utf-8"), re.M)
@@ -297,12 +298,11 @@ def current_listen_host(conf: Path) -> str:
     return DEFAULT_LISTEN_IP
 
 
-def write_nginx_conf(settings: dict, upstream: str) -> None:
+def write_nginx_conf(settings: dict, upstream: str, listen_host: str) -> None:
     WWW_DIR.mkdir(parents=True, exist_ok=True)
     CERTS_DIR.mkdir(parents=True, exist_ok=True)
 
     conf_dir = NGINX_DIR / "conf"
-    listen_host = current_listen_host(conf_dir / "nginx.conf")
     auth_listen = f"{listen_host}:{settings['authPort']}"
     web_listen = f"{listen_host}:{settings['webPort']}"
     text = NGINX_CONF.format(
@@ -972,10 +972,11 @@ def main() -> int:
         configure(config)
         version = latest_nginx_version()
         log(f"nginx {version}")
+        listen_host = current_listen_host(NGINX_DIR / "conf" / "nginx.conf")  # before an upgrade replaces it
         install_nginx(version)
         settings = web_server_settings(config)
         upstream = drasl_upstream(config)
-        write_nginx_conf(settings, upstream)
+        write_nginx_conf(settings, upstream, listen_host)
         write_stop_script()
         write_start_script(settings, upstream)
         ensure_ica_section()

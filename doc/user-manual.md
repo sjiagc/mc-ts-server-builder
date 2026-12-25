@@ -308,7 +308,7 @@ The launcher calls itself "unofficial". That's expected: it is a custom build.
 | `Could not decrypt ... with DPAPI` | Create the password file again, as the user who runs the start script |
 | `openssl verify failed ... permitted subtree violation` | The ICA's Name Constraints don't allow this IP: check `subnet` and the ICA |
 | The start script says a port doesn't answer | Look in `server\auth-server\nginx\logs\error.log` and `server\auth-server\drasl\logs\`. Check that nothing else uses 20085 or 20095 |
-| nginx listens on 127.0.0.1 after an update | Run `server\auth-server\start-auth-server.ps1 <IP>` once |
+| nginx listens on 127.0.0.1, so players can't reach 20085 or 20095 | Run `server\auth-server\start-auth-server.ps1 <IP>` once |
 | The IP changed but nothing was updated | Delete `server\lastIp`, and start again |
 | Players can't log in to the game | Their Java, or the server's, doesn't trust the CA (section 3.4 and section 9), or the server was started without `start-servers.ps1`, which sets up authlib-injector |
 | `WARNING: could not remove everything in build\mods-src\...` | Another program has that folder open (an editor, Explorer). Close it; the build went on anyway |

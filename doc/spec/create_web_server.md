@@ -127,7 +127,7 @@ Other rules:
 | `src/config.yaml` | the settings above |
 | `<authServer>/nginx/nginx.exe` | runs `-v` to get the installed version, if the file exists |
 | `build/nginx-<version>.zip` | reused if it is already there; otherwise downloaded |
-| `<authServer>/nginx/conf/nginx.conf` | the current listen host, read after nginx is installed or updated |
+| `<authServer>/nginx/conf/nginx.conf` | the current listen host, read before nginx is installed or updated |
 | `server/server-config.yaml` | checked for a top-level `ica` key; its values are never read |
 
 ### 4.3 Environment
@@ -179,7 +179,14 @@ nginx writes `logs/` itself.
    The fixed paths are:
    - `SERVER_CONFIG = <repo>/server/server-config.yaml`
    - `OLD_SCRIPTS = [<repo>/server/start-auth-server.ps1, <repo>/server/stop-auth-server.ps1]`
-4. **Find the latest stable version** (§3). Log `nginx <version>`.
+4. **Find the latest stable version** (§3). Log `nginx <version>`. Then **read the listen IP**:
+   if `NGINX_DIR/conf/nginx.conf` exists, search it with the regex
+   `^\s*listen\s+(\S+):\d+\s+ssl\s*;` (multiline). The first match's group 1 is the listen
+   host, e.g. `192.168.1.3` or `[::1]`, brackets included. If the file is missing or nothing
+   matches, use `DEFAULT_LISTEN_IP = "127.0.0.1"`.
+
+   This must happen before step 5: an nginx install or upgrade replaces `conf/nginx.conf` with the
+   stock one from the zip, which has no `host:port ssl` listen line.
 5. **Install nginx:**
    1. If `NGINX_DIR/nginx.exe` exists, run it as `nginx.exe -v` with `cwd=NGINX_DIR`, capturing
       the output as text. Search stderr followed by stdout for `nginx/(\S+)`. If that equals the
@@ -205,14 +212,7 @@ nginx writes `logs/` itself.
    installed.
 8. **Write nginx.conf** (§7.1):
    1. Create `WWW_DIR` and `CERTS_DIR` (with parents, no error if they exist).
-   2. **Keep the listen IP.** If `NGINX_DIR/conf/nginx.conf` exists, search it with the regex
-      `^\s*listen\s+(\S+):\d+\s+ssl\s*;` (multiline). The first match's group 1 is the listen
-      host, e.g. `192.168.1.3` or `[::1]`, brackets included. If the file is missing or nothing
-      matches, use `DEFAULT_LISTEN_IP = "127.0.0.1"`.
-
-      The file read here is the one on disk after step 5. After an nginx install or upgrade it is
-      the stock nginx.conf, which has no `host:port ssl` listen line, so the host falls back to
-      127.0.0.1 (see §8).
+   2. **Keep the listen IP:** use the host read in step 4.
    3. Set `auth_listen = <host>:<authPort>` and `web_listen = <host>:<webPort>`.
    4. Fill the template with `str.format` (the template's literal braces are doubled). The
       placeholders are:
@@ -702,11 +702,9 @@ The script is safe to re-run.
 **nginx.conf:**
 
 - It is always regenerated, keeping the listen host found in the existing file.
-- **Edge case:** after an nginx install or upgrade, the stock `conf/nginx.conf` from the zip has
-  already replaced the generated one when the host is read. The host then resets to `127.0.0.1`.
-  The next `start-auth-server.ps1 <IP>` sets it again, but a start without an IP would then use
-  127.0.0.1. The certificate check would still pass only if the certificate's SAN matches; the
-  check does not verify the SAN, only the thumbprint.
+- The host is read before nginx is installed or upgraded, so an upgrade, which replaces
+  `conf/nginx.conf` with the stock one, keeps it too. `start-servers.ps1` passes an IP only when it
+  changes, so a reset to 127.0.0.1 would leave the auth and web ports unreachable from the LAN.
 
 **Scripts:**
 
@@ -864,7 +862,8 @@ without regenerating the script, unless the drives differ.
    `proxy_pass http://127.0.0.1:25585;` (for `ListenAddress: 127.0.0.1:25585`) and
    `client_max_body_size 8m;`.
 3. Change the listen lines to `192.168.1.3` and re-run (same nginx version): the listen lines keep
-   `192.168.1.3`.
+   `192.168.1.3`. The same holds after an nginx upgrade (simulate one with an `install_nginx` that
+   overwrites `conf/nginx.conf` with a file that has only `listen 80;`).
 4. Run the script twice: the second run logs `nginx <v> is already in …` and downloads nothing.
 5. Both `.ps1` files start with the bytes `EF BB BF`, use CRLF, and contain no `@@…@@`. The start
    script has `$AuthPort = 20085`, `$WebPort = 20095`, `$CertValidityYears = 5`,
