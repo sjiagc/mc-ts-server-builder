@@ -127,9 +127,9 @@ run them yourself.
 
 | Script | Does | Needs first |
 |---|---|---|
-| `src/create_servers.py` | builds everything: the Minecraft server, Drasl, nginx, the mods, the launcher, and the start and stop scripts | nothing: run it first, and again after most changes to `src/config.yaml` |
+| `src/create_servers.py` | builds the servers: the Minecraft server, Drasl, nginx, the mods, and the start and stop scripts (not the launcher) | nothing: run it first, and again after most changes to `src/config.yaml` |
 | `src/setup_mods.py` | gets the mods, installs the server mods, builds the modpacks | one run of `create_servers.py`: it needs the Minecraft server and the web folder |
-| `src/create_mc_client.py` | builds the launcher and puts it on the web server | one run of `create_servers.py`: it needs the web folder |
+| `src/create_mc_client.py` | builds the launcher and puts it on the web server | one run of `create_servers.py`: it stops if that hasn't run |
 
 Run each one with `D:\develop\py-envs\mc\python.exe <script>`, from any folder. For example:
 
@@ -140,9 +140,10 @@ D:\develop\py-envs\mc\python.exe src/create_servers.py
 - **How long it takes:** the first build takes a while, because it downloads and compiles a lot.
   Later runs are faster.
 - **Safe to re-run:** every run keeps your world, Drasl's accounts and your `server-config.yaml`.
-- **`create_servers.py` includes the other two:** it also runs `setup_mods.py` and
-  `create_mc_client.py`. Run those two on their own only to update just the mods or just the
-  launcher.
+- **`create_servers.py` includes `setup_mods.py`:** run `setup_mods.py` on its own only to update
+  just the mods.
+- **The launcher is separate:** `create_servers.py` doesn't build it. Run `create_mc_client.py`
+  after the first `create_servers.py`, and again only when you want a new launcher build.
 
 **Which to run after changing `src/config.yaml`:**
 
@@ -303,7 +304,7 @@ The launcher calls itself "unofficial". That's expected: it is a custom build.
 
 | Problem | Fix |
 |---|---|
-| A build step stops with `ERROR: ...` | The message says what to fix. For example: a tool is not on PATH; a mod needs another mod. If it tells you to run `create_mc_server.py` or `create_web_server.py` first, run `create_servers.py` |
+| A build step stops with `ERROR: ...` | The message says what to fix. For example: a tool is not on PATH; a mod needs another mod; `create_servers.py` hasn't run yet |
 | `... is not set in server-config.yaml; set the ICA paths there` | Set the `ica` paths (section 3.3) |
 | `Could not decrypt ... with DPAPI` | Create the password file again, as the user who runs the start script |
 | `openssl verify failed ... permitted subtree violation` | The ICA's Name Constraints don't allow this IP: check `subnet` and the ICA |

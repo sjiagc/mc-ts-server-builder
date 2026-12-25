@@ -72,14 +72,17 @@ flowchart LR
     CS --> AS[create_auth_server.py]
     CS --> WS[create_web_server.py]
     CS --> SM[setup_mods.py]
-    CS --> CL[create_mc_client.py]
     CS --> SS[start-servers.ps1<br/>stop-servers.ps1]
     WS --> SAS[start-auth-server.ps1<br/>stop-auth-server.ps1]
+    CS -. run first .-> CL[create_mc_client.py]
 ```
 
-`create_servers.py` runs the five build scripts in this order. `setup_mods.py` and
-`create_mc_client.py` come last because they need the server and the `www` folder. It then writes
-the top-level start and stop scripts.
+`create_servers.py` runs the four build scripts in this order. `setup_mods.py` comes last because
+it needs the server and the `www` folder. It then writes the top-level start and stop scripts.
+
+`create_mc_client.py` is not one of its steps: the launcher build is slow and changes rarely, so
+it runs on its own, after `create_servers.py`. It stops at once if `<authServer>/www` or
+`server/start-servers.ps1` is missing.
 
 | Script | Builds |
 |---|---|

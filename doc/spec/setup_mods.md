@@ -336,12 +336,12 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
    - List the subfolders of `<server>/libraries/net/neoforged/neoforge`. If the folder is
      missing, the list is empty.
    - If `<server>/run.bat` does not exist, or the list is empty, fail with:
-     `The Minecraft server is not installed in <server_dir>: run create_mc_server.py first`
+     `The Minecraft server is not installed in <server_dir>: run create_servers.py first`
    - Otherwise the version is the highest folder name. To compare names, split each name on the
      regex `[.+-]`, turn each part into an int when it is all digits and into `-1` otherwise,
      and compare the resulting lists.
 3. **Check `www`.** If `www_dir` is not a folder, fail with:
-   `<www_dir> does not exist: run create_web_server.py first`
+   `<www_dir> does not exist: run create_servers.py first`
    This check runs after step 2.
 4. **Resolve the Modrinth mods.** Log
    `Minecraft <mc>, NeoForge <neoforge>: <N> mods in config.yaml`, where N is the number of
@@ -559,8 +559,8 @@ Unless stated otherwise, the run stops at the first error.
 | Bad `src.deps` | `mods[<i>] (<id>): src.deps must be a list of mod ids` |
 | Dep is not an id | `<id> depends on <dep>, which is not an id in mods` |
 | Dep on itself | `<id> depends on itself` |
-| Server not installed (no `run.bat`, or no NeoForge library folder) | `The Minecraft server is not installed in <server>: run create_mc_server.py first` |
-| No `www` folder | `<www> does not exist: run create_web_server.py first` |
+| Server not installed (no `run.bat`, or no NeoForge library folder) | `The Minecraft server is not installed in <server>: run create_servers.py first` |
+| No `www` folder | `<www> does not exist: run create_servers.py first` |
 | Modrinth project returns 404 | `<name> is not a Modrinth project (check modrinth.com/mod/<name>)` |
 | Other HTTP or network error, a malformed API response, or a version with no files | Not caught: Python prints a traceback and the exit code is 1. |
 | No release version | `<name> has no release for Minecraft <mc> on neoforge` plus ` (<K> beta or alpha versions exist)` when K > 0 |

@@ -9,7 +9,7 @@ Each entry in mods has an id (unique; deps refer to it) and comes from one of tw
 Steps:
   1. Check that the Minecraft server is installed in installation.server (default server/mc)
      and that <authServer>/www exists (installation.authServer, default server/auth-server);
-     stop with an error if not. Run create_mc_server.py and create_web_server.py first.
+     stop with an error if not. Run create_servers.py first (it also runs this script).
   2. Resolve each Modrinth mod's version and download its jar into build/mods (SHA-512 checked;
      jars already there are reused). A required dependency that is not in mods is an error.
   3. Build the mods with src, each after its deps (a dependency cycle is an error):
@@ -192,7 +192,7 @@ def installed_neoforge_version(server_dir: Path) -> str:
     versions_dir = server_dir / "libraries" / "net" / "neoforged" / "neoforge"
     versions = [d.name for d in versions_dir.iterdir() if d.is_dir()] if versions_dir.is_dir() else []
     if not (server_dir / "run.bat").exists() or not versions:
-        raise BuildError(f"The Minecraft server is not installed in {server_dir}: run create_mc_server.py first")
+        raise BuildError(f"The Minecraft server is not installed in {server_dir}: run create_servers.py first")
     return max(versions, key=lambda v: [int(p) if p.isdigit() else -1 for p in re.split(r"[.+-]", v)])
 
 
@@ -542,7 +542,7 @@ def main() -> int:
         server_dir, www_dir = dirs["server"], dirs["authServer"] / "www"
         neoforge = installed_neoforge_version(server_dir)
         if not www_dir.is_dir():
-            raise BuildError(f"{www_dir} does not exist: run create_web_server.py first")
+            raise BuildError(f"{www_dir} does not exist: run create_servers.py first")
 
         minecraft_version = str(config["minecraft"]["version"])
         mods = config.get("mods") or []

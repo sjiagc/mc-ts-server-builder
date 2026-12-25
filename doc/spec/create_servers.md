@@ -9,7 +9,8 @@ Functional specification for `src/create_servers.py` and the two PowerShell scri
 `create_servers.py` is the top-level build script. In one run it:
 
 1. Runs the other build scripts in a fixed order (Minecraft server, Drasl auth server, nginx web
-   server, mods, client launcher), stopping at the first failure.
+   server, mods), stopping at the first failure. It does not build the client launcher:
+   `create_mc_client.py` runs on its own, after this script.
 2. Writes the `subnet` and `webServer` sections of `server/server-config.yaml`, keeping an existing
    `subnet` value and copying every other section (such as `ica`) unchanged.
 3. Generates `server/start-servers.ps1`, which finds this machine's IP in the subnet, points the
@@ -46,7 +47,7 @@ Python runtime: Python 3.15 (standard GIL build), conda env `mc` at `D:\develop\
 | `yaml` (PyYAML, listed in `src/requirements.txt`) | `yaml.safe_load` of the existing `server/server-config.yaml` |
 | `installation` (`src/installation.py`) | `ROOT_DIR` (repo root, parent of `src/`), `SRC_DIR` (`src/`), `SERVERS_DIR` (`<root>/server`), `installation_dirs(config)` (absolute `server` and `authServer` install folders, defaults `server/mc` and `server/auth-server`, relative values resolved against the repo root, `~` and environment variables expanded), `windows_relative(target, base)` (`os.path.relpath` with `/` replaced by `\`; if there is no relative path, e.g. different drives, the absolute resolved path) |
 | `create_web_server` (`src/create_web_server.py`) | `load_config()` (reads `src/config.yaml` as UTF-8 with `yaml.safe_load`, `{}` if empty), `web_server_settings(config)` (the `webServer` section with defaults and validation, see §4.1), `split_server_config(text)` (splits `server-config.yaml` into blocks, see §6 step 2), `SERVER_CONFIG_HEADER` (the header comment, see §6 step 2). Importing the module has no side effects. |
-| Step scripts in `src/` | `create_mc_server.py`, `create_auth_server.py`, `create_web_server.py`, `setup_mods.py`, `create_mc_client.py` (run as child processes, §6 step 1) |
+| Step scripts in `src/` | `create_mc_server.py`, `create_auth_server.py`, `create_web_server.py`, `setup_mods.py` (run as child processes, §6 step 1) |
 
 Generated scripts need, at run time: Windows PowerShell 5.1 (`powershell.exe`), the `NetTCPIP`
 module (`Get-NetIPAddress`), CIM (`Get-CimInstance Win32_Process`), `cmd.exe` (`$env:ComSpec`),
@@ -90,7 +91,7 @@ from `config.yaml` (ICA paths must never be there).
 
 | File | Written by | Encoding / line endings |
 |---|---|---|
-| Everything the five step scripts produce | the step scripts | — |
+| Everything the four step scripts produce | the step scripts | — |
 | `server/server-config.yaml` | step 2 | UTF-8 without BOM; `Path.write_text` in text mode, so `\n` becomes the OS line separator (CRLF on Windows) |
 | `server/start-servers.ps1` | step 3 | UTF-8 **with** BOM (`utf-8-sig`), CRLF (`newline="\r\n"`) |
 | `server/stop-servers.ps1` | step 4 | UTF-8 with BOM, CRLF |
@@ -112,7 +113,7 @@ START_SCRIPT     = <root>/server/start-servers.ps1
 OLD_START_SCRIPT = <root>/server/start-server.ps1
 STOP_SCRIPT      = <root>/server/stop-servers.ps1
 STEPS            = create_mc_server.py, create_auth_server.py, create_web_server.py,
-                   setup_mods.py, create_mc_client.py   (this order)
+                   setup_mods.py   (this order)
 DEFAULT_SUBNET   = 192.168.1.0/24
 ```
 
@@ -198,6 +199,7 @@ placeholders), write it as UTF-8 with BOM and CRLF, log `Wrote <STOP_SCRIPT>`.
 ```text
 Done. Start everything with: powershell -ExecutionPolicy Bypass -File <absolute START_SCRIPT>
       Stop everything with:  powershell -ExecutionPolicy Bypass -File <absolute STOP_SCRIPT>
+      Build the client launcher with: <sys.executable> <absolute src/create_mc_client.py>
 ```
 
 ## 7. Generated files
@@ -439,7 +441,7 @@ Drasl), and if `$LASTEXITCODE -ne 0`:
 
 ## 8. Re-run behaviour
 
-- Safe to re-run. Each run re-runs all five step scripts (each is itself safe to re-run) and
+- Safe to re-run. Each run re-runs all four step scripts (each is itself safe to re-run) and
   regenerates both `.ps1` files from scratch, overwriting manual edits.
 - `server-config.yaml`: an existing `subnet` is kept (normalised to its network address); `webServer`
   is rewritten from `config.yaml`; the header is replaced; every other section (`ica`) is kept
@@ -534,9 +536,10 @@ Drasl), and if `$LASTEXITCODE -ne 0`:
 
 ## 11. Acceptance checks
 
-1. With a valid `config.yaml`, `python src/create_servers.py` runs the five step scripts in the
+1. With a valid `config.yaml`, `python src/create_servers.py` runs the four step scripts in the
    order `create_mc_server.py`, `create_auth_server.py`, `create_web_server.py`, `setup_mods.py`,
-   `create_mc_client.py`, each with cwd = repo root and the same interpreter, then exits 0.
+   each with cwd = repo root and the same interpreter, then exits 0. It does not run
+   `create_mc_client.py`.
 2. Making one step fail (e.g. invalid config for it) stops the run there with
    `[create_servers] ERROR: <name> failed (exit code N)`, exit 1, and leaves `server-config.yaml`
    and both `.ps1` files untouched.

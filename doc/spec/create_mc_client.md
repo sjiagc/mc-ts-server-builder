@@ -56,7 +56,10 @@ D:\develop\py-envs\mc\python.exe src/create_mc_client.py
 
 **Prerequisite**
 
-`create_web_server.py` must have run already, so that `<authServer>/www` exists.
+`create_servers.py` must have run already (it is not run from there). The script checks two of
+its outputs: `<authServer>/www` (from its `create_web_server.py` step), where the launcher is
+installed, and `server/start-servers.ps1` (written last, so it shows that a run finished).
+`START_SERVERS = SERVERS_DIR / "start-servers.ps1"`, with `SERVERS_DIR` from `installation.py`.
 
 ## 4. Inputs
 
@@ -129,7 +132,7 @@ Other files in the install folders are never touched.
    - Set `client = config.get("client") or {}`.
    - For `repository`, then `branch`: if the value is falsy, raise `client.<key> is not set in <CONFIG_PATH>`.
    - Return `client` and `installation_dirs(config)`.
-2. **Check the web root.** Set `www = dirs["authServer"] / "www"`. If it is not a directory, raise `<www> does not exist: run create_web_server.py first`. This check comes before any tool lookup or network access.
+2. **Check that create_servers.py has run.** Set `www = dirs["authServer"] / "www"`. For `www`, then `START_SERVERS`: if the path does not exist, raise `<path> does not exist: run create_servers.py first`. This check comes before any tool lookup or network access.
 3. **Find git** with `require_tool("git")`.
 4. **Check the JDK** with `find_java_home()`.
    - If `JAVA_HOME` is set and `<JAVA_HOME>/bin/java.exe` (Windows) or `bin/java` (other OS) exists, log `Using the JDK at JAVA_HOME=<JAVA_HOME>`.
@@ -189,7 +192,7 @@ All BuildErrors are logged as `[create_mc_client] ERROR: <message>`, and the exi
 |-----------|---------------------|
 | `client.repository` missing or empty | `client.repository is not set in <CONFIG_PATH>` |
 | `client.branch` missing or empty | `client.branch is not set in <CONFIG_PATH>` |
-| `<authServer>/www` is not a directory | `<www> does not exist: run create_web_server.py first` |
+| `<authServer>/www` or `server/start-servers.ps1` missing | `<path> does not exist: run create_servers.py first` |
 | `git` not on PATH | `git was not found on PATH` |
 | No usable `JAVA_HOME` and no `java` on PATH | `No JDK found: set JAVA_HOME or put java on PATH (the release build uses Java 25)` |
 | `build/mc-ts-client` exists without `.git` | `<BUILD_DIR> exists but is not a git clone; delete it and re-run` |
@@ -215,14 +218,14 @@ All BuildErrors are logged as `[create_mc_client] ERROR: <message>`, and the exi
 
 - Both install folders always receive the same three files, in the order `<client>` first, then `<authServer>/www/client`.
 - Only files listed in this script's own manifest are ever deleted.
-- The `<authServer>/www` prerequisite is checked before any network or build work.
+- The `create_servers.py` prerequisite is checked before any network or build work.
 - Child processes never get stdin (`DEVNULL`) and never run through a shell. Tools are called by their resolved full paths (git, and the gradlew file path).
 - Paths are built with `pathlib`. The wrapper name and the executable-bit handling depend on `os.name`.
 - Versions are never hardcoded. The script mentions Java 25 only in the error hint; it does not enforce it.
 
 ## 10. Acceptance checks
 
-1. Running without `<authServer>/www` fails immediately with `… does not exist: run create_web_server.py first` and exit code 1, before any git command.
+1. Running without `<authServer>/www`, or without `server/start-servers.ps1`, fails immediately with `… does not exist: run create_servers.py first` and exit code 1, before any git command.
 2. With the current config (`ts/release`), a run logs `Building ts/release at <hash> <subject>`, then `Building release version X.Y.Z (stable channel)`, where `vX.Y.Z` is the output of `git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" --exclude "v*.*.*.*"` in the clone. It exits 0 with `Done.`.
 3. `client/` and `server/auth-server/www/client/` each contain `HMCL-X.Y.Z.jar`, `HMCL-X.Y.Z.exe`, `HMCL-X.Y.Z.sh` and `.mc-server-builder-client.json`, whose content is `{"files": ["HMCL-X.Y.Z.jar", "HMCL-X.Y.Z.exe", "HMCL-X.Y.Z.sh"]}` with indent 2 and a trailing newline.
 4. After a new upstream release is merged into the branch, a re-run installs the new version and logs `Removed HMCL-<old>.<ext> from <dest>` for each old file. An unrelated file placed in `client/` stays.
