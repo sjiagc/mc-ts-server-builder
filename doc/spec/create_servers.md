@@ -1,0 +1,572 @@
+# create_servers.py
+
+Functional specification for `src/create_servers.py` and the two PowerShell scripts it generates,
+`server/start-servers.ps1` and `server/stop-servers.ps1`. Shared conventions are in
+[common.md](common.md); this document is complete on its own for this script.
+
+## 1. Purpose
+
+`create_servers.py` is the top-level build script. In one run it:
+
+1. Runs the other build scripts in a fixed order (Minecraft server, Drasl auth server, nginx web
+   server, mods, client launcher), stopping at the first failure.
+2. Writes the `subnet` and `webServer` sections of `server/server-config.yaml`, keeping an existing
+   `subnet` value and copying every other section (such as `ica`) unchanged.
+3. Generates `server/start-servers.ps1`, which finds this machine's IP in the subnet, points the
+   Minecraft server, Drasl and nginx at it, starts the auth server and then runs the Minecraft
+   server in the foreground.
+4. Generates `server/stop-servers.ps1`, which stops the Minecraft server (over RCON, so it saves)
+   and then the auth server.
+
+It does not start or stop anything itself.
+
+## 2. Invocation
+
+```powershell
+D:\develop\py-envs\mc\python.exe src/create_servers.py
+```
+
+- No command-line arguments, no options. Any arguments are ignored.
+- Can be run from any working directory: all paths are derived from the script's own location.
+- Run as a script (`if __name__ == "__main__": sys.exit(main())`). The script's folder (`src/`) is
+  on `sys.path` because Python puts the running script's folder there, which is how it imports
+  `installation` and `create_web_server`.
+- Exit code: `0` on success, `1` on a handled error (`BuildError`). An unhandled exception (see
+  §9) exits with Python's default traceback exit code `1`.
+
+## 3. Dependencies
+
+Python runtime: Python 3.15 (standard GIL build), conda env `mc` at `D:\develop\py-envs\mc`.
+
+| Dependency | Used for |
+|---|---|
+| `ipaddress` (stdlib) | Validating and normalising `subnet` |
+| `subprocess`, `sys` (stdlib) | Running the step scripts with the same interpreter |
+| `pathlib.Path` (stdlib) | Paths |
+| `yaml` (PyYAML, listed in `src/requirements.txt`) | `yaml.safe_load` of the existing `server/server-config.yaml` |
+| `installation` (`src/installation.py`) | `ROOT_DIR` (repo root, parent of `src/`), `SRC_DIR` (`src/`), `SERVERS_DIR` (`<root>/server`), `installation_dirs(config)` (absolute `server` and `authServer` install folders, defaults `server/mc` and `server/auth-server`, relative values resolved against the repo root, `~` and environment variables expanded), `windows_relative(target, base)` (`os.path.relpath` with `/` replaced by `\`; if there is no relative path, e.g. different drives, the absolute resolved path) |
+| `create_web_server` (`src/create_web_server.py`) | `load_config()` (reads `src/config.yaml` as UTF-8 with `yaml.safe_load`, `{}` if empty), `web_server_settings(config)` (the `webServer` section with defaults and validation, see §4.1), `split_server_config(text)` (splits `server-config.yaml` into blocks, see §6 step 2), `SERVER_CONFIG_HEADER` (the header comment, see §6 step 2). Importing the module has no side effects. |
+| Step scripts in `src/` | `create_mc_server.py`, `create_auth_server.py`, `create_web_server.py`, `setup_mods.py`, `create_mc_client.py` (run as child processes, §6 step 1) |
+
+Generated scripts need, at run time: Windows PowerShell 5.1 (`powershell.exe`), the `NetTCPIP`
+module (`Get-NetIPAddress`), CIM (`Get-CimInstance Win32_Process`), `cmd.exe` (`$env:ComSpec`),
+and the files produced by the step scripts (listed in §7.1 and §7.2).
+
+## 4. Inputs
+
+### 4.1 Configuration (src/config.yaml)
+
+Only these keys are read by `create_servers.py` itself (the step scripts read the rest of the file
+on their own).
+
+| Key | Type | Required / default | Meaning | Validation |
+|---|---|---|---|---|
+| `installation.server` | string (path) | optional, default `server/mc` | Minecraft server folder; written into both scripts as `@@MC_DIR@@` | None beyond `installation_dirs` (a falsy value means the default) |
+| `installation.authServer` | string (path) | optional, default `server/auth-server` | Auth server folder (`drasl/`, `nginx/`, `start-auth-server.ps1`, `stop-auth-server.ps1`); written into both scripts as `@@AUTH_DIR@@` | As above |
+| `webServer.authPort` | int | optional, default `20085` | HTTPS port of the nginx reverse proxy to Drasl; copied into `server-config.yaml` | Must be an `int` (not `bool`), `>= 1`, `<= 65535`, and differ from `webPort` |
+| `webServer.webPort` | int | optional, default `20095` | Not used here, but validated by `web_server_settings` | `int` (not `bool`), `>= 1`, `<= 65535`, differs from `authPort` |
+| `webServer.certValidityYears` | int | optional, default `5` | Not used here, but validated by `web_server_settings` | `int` (not `bool`), `>= 1` |
+
+A missing or `null` `webServer` section or key takes the default. The `ica` section is never read
+from `config.yaml` (ICA paths must never be there).
+
+### 4.2 Files read
+
+| File | When | How |
+|---|---|---|
+| `src/config.yaml` | Step 2 (`load_config()` for `webServer`), steps 3 and 4 (`load_config()` again in `_fill`) | UTF-8, `yaml.safe_load` |
+| `server/server-config.yaml` | Step 2, if it exists | `read_text(encoding="utf-8")`; parsed with `yaml.safe_load` only to get `subnet`; also split into blocks as text |
+| `server/start-server.ps1` | Step 3 | Only checked for existence (old name, deleted if present) |
+
+### 4.3 Environment
+
+- `sys.executable`: the interpreter that runs `create_servers.py` is used for every step script.
+- `~` and environment variables in `installation` paths are expanded by `installation_dirs`.
+- No other environment variables are read. The step scripts have their own requirements (for
+  example `create_auth_server.py` needs git, go, npm, node and gcc on `PATH`; `create_web_server.py`
+  must run on Windows).
+
+## 5. Outputs
+
+| File | Written by | Encoding / line endings |
+|---|---|---|
+| Everything the five step scripts produce | the step scripts | — |
+| `server/server-config.yaml` | step 2 | UTF-8 without BOM; `Path.write_text` in text mode, so `\n` becomes the OS line separator (CRLF on Windows) |
+| `server/start-servers.ps1` | step 3 | UTF-8 **with** BOM (`utf-8-sig`), CRLF (`newline="\r\n"`) |
+| `server/stop-servers.ps1` | step 4 | UTF-8 with BOM, CRLF |
+| `server/start-server.ps1` | step 3 | Deleted if it exists (the script's former name) |
+
+Console output: every line from this script is prefixed `[create_servers] ` and flushed
+immediately. The step scripts' stdout/stderr go straight to the console (not captured).
+
+Files the generated scripts write at run time are listed in §7.
+
+## 6. Behaviour
+
+Constants:
+
+```text
+SERVER_DIR       = <root>/server
+SERVER_CONFIG    = <root>/server/server-config.yaml
+START_SCRIPT     = <root>/server/start-servers.ps1
+OLD_START_SCRIPT = <root>/server/start-server.ps1
+STOP_SCRIPT      = <root>/server/stop-servers.ps1
+STEPS            = create_mc_server.py, create_auth_server.py, create_web_server.py,
+                   setup_mods.py, create_mc_client.py   (this order)
+DEFAULT_SUBNET   = 192.168.1.0/24
+```
+
+`main()` runs steps 1–4 in order inside one `try`; a `BuildError` from any of them logs
+`ERROR: <message>` and returns `1`. On success it logs the two final lines (step 5) and returns `0`.
+
+**Step 1 — run the build scripts.** For each name in `STEPS`, in order:
+
+1. Log `=== <name>`.
+2. Run `[sys.executable, str(SRC_DIR / name)]` with `cwd=ROOT_DIR` (the repo root), inheriting
+   stdin/stdout/stderr and the environment, with no timeout.
+3. If the return code is not 0, raise `BuildError("<name> failed (exit code <code>)")`. Later steps
+   and steps 2–4 do not run, so `server-config.yaml` and the `.ps1` files keep their previous
+   contents.
+
+A missing step script makes Python exit with code 2, which is reported the same way.
+
+**Step 2 — write `server/server-config.yaml`.** Log `=== create_servers.py` first (from `main`).
+
+1. Read the file as UTF-8 if it exists, else use `""`.
+2. Subnet: start with `DEFAULT_SUBNET`. If the text is not blank, `yaml.safe_load` it (`None` →
+   `{}`) and take `str(existing.get("subnet") or DEFAULT_SUBNET)`; a missing, `null`, empty or
+   otherwise falsy value becomes the default. An existing value is therefore kept across re-runs.
+3. Validate with `ipaddress.ip_network(subnet, strict=False)`. On `ValueError` raise
+   `BuildError("subnet '<subnet>' in <SERVER_CONFIG> is not a subnet like 192.168.1.0/24")` (the
+   subnet is shown with Python `repr`, i.e. in quotes). `strict=False` normalises host bits, so
+   `192.168.1.17/24` is written as `192.168.1.0/24`; a bare address becomes a `/32` (or `/128`) network.
+   IPv4 and IPv6 are both accepted.
+4. `auth_port = web_server_settings(load_config())["authPort"]` (validated as in §4.1).
+5. Split the existing text with `split_server_config(text)`:
+   - Iterate lines keeping their line endings. A line that matches (anchored at its start)
+     `([^\s#:'"][^:]*):` begins a new block whose key is group 1 stripped. That is: an unindented
+     line that does not start with `#`, `:`, `'` or `"`, followed by a colon.
+   - Every other line (indented lines, comments, blank lines) belongs to the current block. Lines
+     before the first key line form a block with key `None` (the header comments).
+   - Blocks are returned in file order, each with its exact original text.
+6. `others` = concatenation, in original order, of every block whose key is not `None`, `subnet` or
+   `webServer`. So the old header is dropped (replaced), the old `subnet` and `webServer` blocks
+   (including any comments or blank lines that follow them up to the next top-level key) are
+   dropped, and every other section, such as `ica`, is copied byte-for-byte, including comments
+   and quoting. Duplicated top-level keys are all copied or all dropped by the same rule.
+7. Write the file as `SERVER_CONFIG_HEADER + subnet line + webServer lines + others`:
+
+   ```text
+   # Settings for start-servers.ps1 (in this folder) and <authServer>/start-auth-server.ps1.
+   # create_servers.py writes subnet (keeping an existing value) and webServer; create_web_server.py
+   # adds the ica section with null values if it is missing. Set the ica paths here: no script
+   # overwrites them, and they are not in src/config.yaml.
+   subnet: <network>              # this machine's IP is looked up in this subnet
+   webServer:
+     authPort: <authPort>             # authlib-injector uses https://<IP>:<authPort>/authlib-injector
+   <others>
+   ```
+
+   Exact spacing: `subnet: {network}` is followed by 14 spaces before `#`; `  authPort: {port}`
+   (two-space indent) is followed by 13 spaces before `#`. `<network>` is `str()` of the
+   `ip_network` object (e.g. `192.168.1.0/24`). The format is deliberately simple
+   (two levels, `key: value`, unquoted) because the PowerShell scripts parse it without a YAML
+   library (§7.1). The folder `server/` is expected to exist (it is in the repo, and
+   `create_web_server.py` creates it).
+8. Log `Wrote subnet (<network>) and webServer.authPort (<port>) to <SERVER_CONFIG>`.
+
+**Step 3 — write `server/start-servers.ps1`.**
+
+1. Fill the template (`_fill`): `dirs = installation_dirs(load_config())`. For each placeholder
+   `@@MC_DIR@@` → `dirs["server"]` and `@@AUTH_DIR@@` → `dirs["authServer"]`, replace every
+   occurrence with `windows_relative(path, SERVER_DIR)` (relative to `<root>/server`, backslash
+   separators; absolute if on another drive) with every `'` doubled to `''`, because the values
+   sit inside single-quoted PowerShell strings. With the defaults the values are `mc` and
+   `auth-server`. Relative paths let the `server/` folder and the installation folders move
+   together without regenerating; changing `installation` requires re-running this script.
+2. Write the filled template (§7.1) as UTF-8 with BOM and CRLF line endings. The BOM is required:
+   Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
+3. Log `Wrote <START_SCRIPT>`.
+4. If `server/start-server.ps1` exists, delete it and log
+   `Removed <OLD_START_SCRIPT> (renamed to start-servers.ps1)`.
+
+**Step 4 — write `server/stop-servers.ps1`.** Fill the stop template with `_fill` (same
+placeholders), write it as UTF-8 with BOM and CRLF, log `Wrote <STOP_SCRIPT>`.
+
+**Step 5 — finish.** Log:
+
+```text
+Done. Start everything with: powershell -ExecutionPolicy Bypass -File <absolute START_SCRIPT>
+      Stop everything with:  powershell -ExecutionPolicy Bypass -File <absolute STOP_SCRIPT>
+```
+
+## 7. Generated files
+
+Both scripts start with the line `# Generated by src/create_servers.py. Changes here are overwritten.`,
+then a comment-based help block (`<# .SYNOPSIS ... .DESCRIPTION ... .EXAMPLE ... #>`) describing the
+steps below, then `[CmdletBinding()] param()` (no parameters), `Set-StrictMode -Version Latest` and
+`$ErrorActionPreference = 'Stop'`. `$ServerDir = $PSScriptRoot` (the `server/` folder).
+
+Both resolve the installation folders the same way:
+
+```powershell
+$McDir   = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@MC_DIR@@'))
+$AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
+```
+
+Each defines `Write-Step($Message)` → `Write-Host "[start-servers] $Message"` (or
+`[stop-servers] `) and `Stop-WithError($Message)` → `Write-Host "[<prefix>] ERROR: $Message"` in red,
+then `exit 1`. Files they write are UTF-8 **without** BOM via
+`[System.IO.File]::WriteAllText(path, text, (New-Object System.Text.UTF8Encoding $false))`.
+
+### 7.1 start-servers.ps1
+
+Help synopsis: "Starts the auth server (Drasl behind nginx), then the Minecraft server, on this
+machine's IP." The help also states: Java must trust the CA that signed the auth server's
+certificate (root CA or the ICA, e.g. imported into the JDK's `cacerts`) and the script sets up no
+trust; the auth server is started first because `run.bat` runs in the foreground and
+authlib-injector fetches `https://<IP>:<authPort>/authlib-injector` when the server starts; and
+`-javaagent` goes into `user_jvm_args.txt` because `run.bat` passes its own arguments to Minecraft,
+not to Java. Example: `powershell -ExecutionPolicy Bypass -File server\start-servers.ps1`.
+
+Paths:
+
+| Variable | Value |
+|---|---|
+| `$ServerConfig` | `<server>\server-config.yaml` |
+| `$LastIpFile` | `<server>\lastIp` |
+| `$StartAuthScript` | `$AuthDir\start-auth-server.ps1` |
+| `$ServerProperties` | `$McDir\server.properties` |
+| `$UserJvmArgs` | `$McDir\user_jvm_args.txt` |
+| `$RunBat` | `$McDir\run.bat` |
+| `$AuthlibInjector` | `$McDir\authlib-injector.jar` (downloaded by `create_mc_server.py`) |
+| `$DraslConfig` | `$AuthDir\drasl\config.toml` |
+| `$DraslExe` | `$AuthDir\drasl\drasl.exe` |
+
+The template also defines a helper `Invoke-Native($What, $Exe, [string[]]$Arguments)` that runs a
+native command with `$ErrorActionPreference = 'Continue'` (restored in `finally`), merges stderr
+into stdout (`2>&1 | ForEach-Object { "$_" }`), calls `Stop-WithError "$What failed:`n<output lines>"`
+if `$LASTEXITCODE -ne 0`, and returns the output. It is currently not called.
+
+Steps, in order:
+
+1. **Check required files.** For each of `$ServerConfig`, `$StartAuthScript`, `$ServerProperties`,
+   `$RunBat`, `$AuthlibInjector`, `$DraslConfig` (this order), if `Test-Path -LiteralPath` fails:
+   `Stop-WithError "<path> does not exist; run src/create_servers.py"`.
+
+2. **Parse `server-config.yaml`** (`Read-ServerConfig`), into a hashtable with keys like `subnet`,
+   `webServer.authPort`, `ica.key`:
+   - Read lines with `Get-Content -LiteralPath`. Skip lines matching `^\s*(#|$)` (comments, blank).
+   - Every other line must match `^(\s*)([^:\s#]+)\s*:\s*(.*)$` (indent, key, rest), else
+     `Stop-WithError "Cannot read this line of <path>: <line>"`.
+   - Value from rest: if it matches `^'((?:[^']|'')*)'` → the content with `''` turned into `'`;
+     else if `^"([^"]*)"` → the content as is (no escape processing); else the rest with
+     `(^|\s+)#.*$` removed (a `#` at the start or after whitespace starts a comment), trimmed, and
+     `null` or `~` (PowerShell `-in`, case-insensitive) becomes `''`. Text after a closing quote is ignored.
+   - Unindented key: if the value is `''`, it starts section `<key>` (nothing stored); otherwise
+     the section is reset to `''` and `values[key] = value`.
+   - Indented key (any amount of indentation, one level only): `values["<section>.<key>"] = value`.
+   - Then, for `subnet` and `webServer.authPort`: if the key is missing or its value is empty,
+     `Stop-WithError "<key> is not set in <ServerConfig>"`.
+   - `$subnet = values['subnet']`, `$authPort = [int]values['webServer.authPort']` (a non-numeric
+     value fails the cast with a terminating PowerShell error).
+
+3. **Find this machine's IP in the subnet** (`Get-SubnetIp`):
+   - Split the subnet on `/`. It must have exactly 2 parts, the first must parse with
+     `[System.Net.IPAddress]::TryParse`, the second must match `^\d+$`; otherwise
+     `Stop-WithError "subnet '<subnet>' in <ServerConfig> is not a subnet like 192.168.1.0/24"`.
+   - If the prefix is longer than the address bits (32 or 128):
+     `Stop-WithError "subnet '<subnet>' has a prefix longer than the address"`.
+   - Family: `IPv6` if the network address is `InterNetworkV6`, else `IPv4`.
+   - Enumerate `Get-NetIPAddress -AddressFamily <family> -ErrorAction SilentlyContinue` (all
+     adapters, including virtual and loopback ones; no adapter filter). Skip entries whose
+     `AddressState` is not `Preferred` (so tentative, deprecated, duplicate addresses are ignored).
+     Remove an IPv6 zone suffix (`%.*$`), parse the address (skip if it does not parse).
+   - The address is in the subnet if its first `prefix` bits equal the network's (bitwise compare
+     byte by byte with mask `0x80 -shr (bit % 8)`). Host bits of the network address are ignored.
+   - Collect `ToString()` of matching addresses, de-duplicate with `Select-Object -Unique`, keep
+     the `Get-NetIPAddress` order, and return the result as an array (`return ,@(...)`, so 0 or 1
+     items stay an array).
+   - No match: `Stop-WithError "This machine has no IP address in <subnet> (subnet in <ServerConfig>)"`.
+   - Use the first match. If there are several, log
+     `This machine has several IPs in <subnet>: <ip1>, <ip2>, ...; using <ip1>`.
+
+4. **Compare with lastIp.** `$lastIp` = contents of `server\lastIp` (`Get-Content -Raw`, trimmed),
+   or `''` if the file does not exist. `$ipChanged = $ip -ne $lastIp` (case-insensitive string
+   compare). Log `IP in <subnet>: <ip> (was <lastIp>)`, `IP in <subnet>: <ip> (no lastIp yet)`, or
+   `IP in <subnet>: <ip> (unchanged)`. (An existing but empty `lastIp` file yields `$null` from
+   `Get-Content -Raw`, and `.Trim()` on it fails with a terminating error; the file is never
+   written empty by the script.)
+
+5. **Set `server-ip`** — only if `$ipChanged` (`Set-Property $ServerProperties 'server-ip' $ip`):
+   - Read all lines with `Get-Content -LiteralPath` (Windows PowerShell 5.1 default decoding: BOM
+     if present, else the ANSI code page).
+   - Every line matching `^\s*server-ip\s*=` (key regex-escaped) is replaced by `server-ip=<ip>`.
+     Commented lines (`#server-ip=...`) do not match. All other lines are kept unchanged, in order.
+   - If no line matched, append `server-ip=<ip>`.
+   - Write the lines joined with LF plus a trailing LF, UTF-8 without BOM.
+   - Log `Set server-ip=<ip> in <ServerProperties>`.
+
+6. **Set Drasl's address** — every run, whether or not the IP changed (because
+   `create_auth_server.py` writes the `config.yaml` values back into `config.toml`):
+   - `$urlHost` = `[<ip>]` if the IP contains `:` (IPv6), else `<ip>`;
+     `$baseUrl = "https://<urlHost>:<authPort>"`.
+   - `Set-DraslAddress $baseUrl $ip`: read `config.toml` raw. Split it at the first line that
+     starts with optional spaces/tabs and `[` (regex `(?m)^[ \t]*\[`, the first TOML table): `head`
+     is the text before it (top-level keys), `tail` the rest (or the whole text is `head` if there
+     is no table). For `BaseURL` then `Domain`, the wanted line is `<Key> = "<value>"`. Find the
+     first match of `(?m)^[ \t]*<Key>[ \t]*=.*$` in `head`. If found and its trimmed text differs
+     from the wanted line, replace the matched text with the wanted line (changed). If not found,
+     prepend the wanted line plus LF to `head` (changed). Keys inside tables are never touched.
+     If anything changed, write `head + tail` as UTF-8 without BOM. Return whether it changed.
+     Values are written without TOML escaping (IP addresses need none).
+   - If changed: log ``Set BaseURL = "<baseUrl>" and Domain = "<ip>" in <DraslConfig>``, then for
+     every process from `Get-Process -Name drasl -ErrorAction SilentlyContinue` whose `.Path` equals
+     `$DraslExe` (so other Drasl installs are left alone): log
+     `Stopping Drasl (PID <id>) so it restarts with the new address`, `Stop-Process -Id <id> -Force`,
+     and wait up to 10 s (`WaitForExit(10000)`). `start-auth-server.ps1` (next step) starts it again.
+   - If not changed: log `Drasl's BaseURL is already <baseUrl>`.
+
+7. **Start the auth server.** Arguments `-NoProfile -ExecutionPolicy Bypass -File <StartAuthScript>`,
+   plus `<ip>` as the last argument only if `$ipChanged`. Log
+   `Starting the auth server: start-auth-server.ps1 <ip>` or
+   `Starting the auth server: start-auth-server.ps1 (no IP: keep certificate and listen IP)`.
+   Run `& powershell.exe @authArgs` (a child Windows PowerShell). With an IP, that script issues a
+   new TLS certificate from the ICA and sets nginx's listen IP; without one it keeps both. It starts
+   Drasl and nginx and checks both ports. If `$LASTEXITCODE -ne 0`:
+   `Stop-WithError "start-auth-server.ps1 failed (exit code <code>)"` (lastIp is then not updated,
+   so the next run retries with the IP).
+
+8. **Save lastIp** — only if `$ipChanged` and step 7 succeeded: write `"<ip>`n"` (IP plus LF) to
+   `server\lastIp`, UTF-8 without BOM; log `Saved <ip> in <LastIpFile>`.
+
+9. **Set the authlib-injector JVM option** — every run (`Set-JvmArgs "<baseUrl>/authlib-injector"`):
+   - Block (lines joined with LF):
+
+     ```text
+     # BEGIN mc-server-builder: written by server\start-servers.ps1
+     -javaagent:authlib-injector.jar=https://<urlHost>:<authPort>/authlib-injector
+     # END mc-server-builder
+     ```
+
+   - Read `user_jvm_args.txt` raw if it exists, else `''` (`$null` → `''`).
+   - Pattern: `(?s)` + escaped `# BEGIN mc-server-builder` + `.*?` + escaped `# END mc-server-builder`
+     (matches any begin line that starts with that prefix, up to the nearest end marker). If it
+     matches, replace every match with the block (`$` in the block doubled to `$$` so it is not a
+     substitution). Otherwise append: `text.TrimEnd() + "`n`n" + block + "`n"`.
+   - Everything outside the block (NeoForge's own comments and options) is kept. Write UTF-8
+     without BOM. The jar path is relative because Java runs with `$McDir` as its working directory.
+   - Log `Set -javaagent:authlib-injector.jar=<url> in <UserJvmArgs>`.
+
+10. **Run the Minecraft server.** Log
+    `Starting the Minecraft server with <RunBat> (stop it with the 'stop' command)`.
+    `Push-Location $McDir`, then `& $env:ComSpec /d /c .\run.bat`, record `$LASTEXITCODE`, and
+    `Pop-Location` in `finally`. Reasons:
+    - `cmd /c` because `run.bat` is a batch file; `/d` skips cmd AutoRun commands from the registry.
+    - `.\run.bat` (not `run.bat`) because cmd does not run programs from the current folder by
+      bare name when `NoDefaultCurrentDirectoryInExePath` is set.
+    - The working directory must be `$McDir`: `run.bat` uses relative paths
+      (`@user_jvm_args.txt`, `@libraries/net/neoforged/...`, the world, `server.properties`), and
+      PowerShell starts native programs in its current file-system location.
+    - It runs in the foreground in this window until the server stops (type `stop`, or run
+      `stop-servers.ps1`).
+    Then log `The Minecraft server exited (code <code>)` and `exit <code>`.
+
+Exit codes: `1` from any `Stop-WithError` or uncaught terminating error (when run with `-File`);
+otherwise the exit code of `run.bat`.
+
+### 7.2 stop-servers.ps1
+
+Help synopsis: "Stops what start-servers.ps1 started, in reverse order: the Minecraft server, then
+the auth server." The help describes the two steps below and states "Nothing running is not an
+error." Example: `powershell -ExecutionPolicy Bypass -File server\stop-servers.ps1`.
+
+Paths and constants: `$ServerProperties = $McDir\server.properties`,
+`$StopAuthScript = $AuthDir\stop-auth-server.ps1`, `$StopTimeoutSeconds = 60`.
+
+**Finding the Minecraft server process** (`Get-MinecraftServerProcess`):
+`Get-CimInstance Win32_Process -Filter "Name='java.exe'"`, keeping processes whose `CommandLine` is
+non-empty and contains both `@user_jvm_args.txt` and `libraries/net/neoforged/neoforge/` (the java
+that NeoForge's `run.bat` starts). Returned as an array (`return ,@(...)`). Not restricted to
+`$McDir`: any NeoForge server started the same way on this machine matches.
+
+**Reading `server.properties`** (`Read-Properties`): empty hashtable if the file is missing;
+otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[key] = value.Trim()`
+(comments `#`/`!` skipped; `:` separators and escapes are not supported).
+
+**Step 1 — stop the Minecraft server** (`Stop-MinecraftServer`):
+
+1. Find the processes. None: log `The Minecraft server is not running` and go to step 2.
+   Otherwise log `Stopping the Minecraft server (PID <pid1>, <pid2>...)`.
+2. If `enable-rcon` equals `true` (case-insensitive) and `rcon.port` and `rcon.password` are both
+   non-empty:
+   - Host: `server-ip`; if it is empty, `0.0.0.0` or `::`, use `127.0.0.1` (RCON listens on
+     `server-ip` when set, otherwise on every address).
+   - Send `stop` over RCON (`Send-RconCommand host [int]port password 'stop'`):
+     - `[System.Net.IPAddress]::Parse(host)` (a host name, not an IP, throws), a `TcpClient` for
+       that address family, `ConnectAsync(address, port).Wait(5000)`; on timeout throw
+       `connection to <host>:<port> timed out`. Stream read and write timeouts 10000 ms.
+     - Packet format (little-endian, via `BinaryWriter`): int32 length = `4 + 4 + len(body) + 2`,
+       int32 request id, int32 type, body as ASCII bytes, then two `0` bytes.
+     - Reading a reply (`BinaryReader`): int32 length, int32 id, int32 type (ignored), then
+       `length - 8` bytes; body = ASCII decoded with trailing NULs trimmed.
+     - Login: send id `1`, type `3`, body = password; read one reply. If its id is `-1`, throw
+       `RCON login failed: rcon.password does not match`.
+     - Command: send id `2`, type `2`, body `stop`; read one reply; return its body.
+     - Close the client in `finally`.
+   - On success log `Sent stop over RCON (<host>:<port>): <reply>`, then wait for all found
+     processes to exit (`Wait-ForExit $servers 60`: one shared deadline 60 s from now, poll each
+     process by `Get-Process -Id` every 500 ms). Exited in time → stopped. Not in time → log
+     `The Minecraft server did not exit within 60 seconds`.
+   - Any exception (connect refused, timeout, login failure, parse error) is caught and logged as
+     `RCON stop failed: <exception message>`.
+   - If RCON is not configured, log
+     `RCON is not enabled in <ServerProperties> (enable-rcon, rcon.port, rcon.password)`.
+3. If not stopped: print in yellow
+   `[stop-servers] Stopping the Minecraft server forcefully: changes since its last autosave are lost`,
+   re-query the processes and `Stop-Process -Id <pid> -Force -ErrorAction SilentlyContinue` each,
+   then `Wait-ForExit` the originally found processes for 15 s; if some still run,
+   `Stop-WithError 'The Minecraft server is still running'`.
+4. Log `Stopped the Minecraft server`.
+
+**Step 2 — stop the auth server.** If `$StopAuthScript` does not exist:
+`Stop-WithError "<StopAuthScript> does not exist; run src/create_web_server.py"`. Log
+`Stopping the auth server: stop-auth-server.ps1`, run
+`& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StopAuthScript` (it stops nginx, then
+Drasl), and if `$LASTEXITCODE -ne 0`:
+`Stop-WithError "stop-auth-server.ps1 failed (exit code <code>)"`. Finally log
+`Stopped the Minecraft server and the auth server`. Exit code `0` on success.
+
+## 8. Re-run behaviour
+
+- Safe to re-run. Each run re-runs all five step scripts (each is itself safe to re-run) and
+  regenerates both `.ps1` files from scratch, overwriting manual edits.
+- `server-config.yaml`: an existing `subnet` is kept (normalised to its network address); `webServer`
+  is rewritten from `config.yaml`; the header is replaced; every other section (`ica`) is kept
+  byte-for-byte. Comments a user adds inside or after the `subnet`/`webServer` blocks, or in the
+  header, are lost.
+- `server/start-server.ps1` (old name) is deleted if present.
+- `server/lastIp` is never touched by `create_servers.py`. Delete it to make `start-servers.ps1`
+  treat the IP as changed (rewrite `server-ip`, reissue the certificate, reset the listen IP). If
+  `server.properties` is regenerated without `server-ip` while `lastIp` still matches,
+  `start-servers.ps1` does not restore it until the IP changes or `lastIp` is deleted.
+- `start-servers.ps1` re-run: `user_jvm_args.txt` keeps exactly one marker block (replaced in place);
+  Drasl's `BaseURL`/`Domain` are only rewritten, and Drasl only restarted, when they differ.
+- `stop-servers.ps1` with nothing running: logs that the Minecraft server is not running, runs
+  `stop-auth-server.ps1`, exits 0.
+
+## 9. Error handling
+
+`create_servers.py` (each message is logged as `[create_servers] ERROR: <message>`, exit 1):
+
+| Condition | Behaviour / message |
+|---|---|
+| A step script exits non-zero | `<name> failed (exit code <code>)`; nothing after it runs |
+| `subnet` in `server-config.yaml` is not a network | `subnet '<value>' in <path> is not a subnet like 192.168.1.0/24` |
+| Invalid `webServer` value | `web_server_settings` raises `create_web_server.BuildError` (`webServer.<key> must be a positive whole number, not <value>`, `webServer.<key> <n> is not a valid port`, `webServer.authPort and webServer.webPort must differ`). This is a different class from `create_servers.BuildError`, so it is **not** caught: Python prints a traceback and exits 1. In practice `create_web_server.py` (step 1) already failed on the same value. |
+| `server-config.yaml` is invalid YAML, or not a mapping | Unhandled `yaml.YAMLError` / `AttributeError`: traceback, exit 1 |
+| `src/config.yaml` missing or unreadable | Unhandled exception (normally step 1 already failed) |
+| Write fails (permissions, missing `server/`) | Unhandled `OSError`: traceback, exit 1 |
+
+`start-servers.ps1` (shown as `[start-servers] ERROR: <message>` in red, exit 1):
+
+| Condition | Message |
+|---|---|
+| A required file is missing | `<path> does not exist; run src/create_servers.py` |
+| Unparseable `server-config.yaml` line | `Cannot read this line of <path>: <line>` |
+| `subnet` or `webServer.authPort` missing/empty | `<key> is not set in <ServerConfig>` |
+| Malformed subnet | `subnet '<subnet>' in <ServerConfig> is not a subnet like 192.168.1.0/24` |
+| Prefix too long | `subnet '<subnet>' has a prefix longer than the address` |
+| No local IP in the subnet | `This machine has no IP address in <subnet> (subnet in <ServerConfig>)` |
+| `start-auth-server.ps1` fails | `start-auth-server.ps1 failed (exit code <code>)` |
+| Non-numeric authPort, empty lastIp file, I/O errors | Uncaught terminating PowerShell error (`$ErrorActionPreference = 'Stop'`), exit 1 |
+| Minecraft server exits | Not an error here: `The Minecraft server exited (code <code>)`, exit with that code |
+
+`stop-servers.ps1` (shown as `[stop-servers] ERROR: <message>` in red, exit 1, unless noted):
+
+| Condition | Behaviour / message |
+|---|---|
+| Minecraft server not running | `The Minecraft server is not running` (not an error; continues) |
+| RCON not configured | `RCON is not enabled in <path> (enable-rcon, rcon.port, rcon.password)`, then forced stop |
+| RCON connect timeout (5 s) | `RCON stop failed: connection to <host>:<port> timed out`, then forced stop |
+| Wrong RCON password | `RCON stop failed: RCON login failed: rcon.password does not match`, then forced stop |
+| Other RCON exception | `RCON stop failed: <message>`, then forced stop |
+| No exit within 60 s after `stop` | `The Minecraft server did not exit within 60 seconds`, then forced stop |
+| Forced stop (warning, yellow) | `[stop-servers] Stopping the Minecraft server forcefully: changes since its last autosave are lost` |
+| Still running 15 s after forced stop | `The Minecraft server is still running` |
+| `stop-auth-server.ps1` missing | `<path> does not exist; run src/create_web_server.py` |
+| `stop-auth-server.ps1` fails | `stop-auth-server.ps1 failed (exit code <code>)` |
+
+## 10. Constraints and invariants
+
+- The `ica` section of `server-config.yaml` is never read or interpreted by `create_servers.py`
+  and is copied unchanged; ICA paths are never written by this script, never put in
+  `src/config.yaml`, and never hardcoded in the templates. Only `start-auth-server.ps1` reads them.
+- `create_servers.py` does not read `ica` from `config.yaml` either, and never accepts the EULA
+  (that is `create_mc_server.py`, from `minecraft.eula`).
+- No versions are hardcoded; the step scripts read them from `src/config.yaml`.
+- Java must already trust the CA that signed the auth server's certificate (root CA or ICA, e.g.
+  imported into the JDK's `cacerts`). The scripts set up no trust store.
+- Start order is auth server, then Minecraft server; stop order is the reverse.
+- The auth server is started before `run.bat` because `run.bat` blocks and authlib-injector
+  contacts the auth server at Minecraft start-up.
+- `lastIp` is written only after `start-auth-server.ps1` succeeded, so a failed start is retried
+  with the IP next time.
+- Generated `.ps1` files: UTF-8 with BOM (PowerShell 5.1 would otherwise read them as ANSI) and
+  CRLF. Files the scripts write (`server.properties`, `config.toml`, `user_jvm_args.txt`,
+  `lastIp`): UTF-8 without BOM via `[System.IO.File]::WriteAllText` (PowerShell 5.1's
+  `Set-Content`/`Out-File` would write ANSI or a BOM, which Java and Drasl do not expect).
+- Placeholder values are inserted into single-quoted strings with `'` doubled; paths are relative
+  to `server/` and resolved at run time from `$PSScriptRoot`.
+- PowerShell pitfalls the templates avoid deliberately:
+  - Arrays returned with the unary comma (`return ,@(...)`) so 0 or 1 results keep `.Count` under
+    `Set-StrictMode -Version Latest`.
+  - Native stderr not redirected under `$ErrorActionPreference = 'Stop'` (the unused `Invoke-Native`
+    helper switches to `Continue` while merging it).
+  - Child scripts run with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` and checked
+    via `$LASTEXITCODE`, so their `exit 1` does not end the caller and profiles do not interfere.
+  - `cmd /d /c .\run.bat`: AutoRun skipped, explicit `.\` for `NoDefaultCurrentDirectoryInExePath`.
+  - Regex replacement text with `$` escaped as `$$`; `-LiteralPath` for every path; `${subnet}:`
+    and `$($urlHost):` so a following colon is not parsed as a scope/drive qualifier.
+  - No PowerShell 7-only syntax (`&&`, `?:`, `??`).
+- The `server-config.yaml` format stays two-level `key: value` so it can be parsed without a YAML
+  library.
+
+## 11. Acceptance checks
+
+1. With a valid `config.yaml`, `python src/create_servers.py` runs the five step scripts in the
+   order `create_mc_server.py`, `create_auth_server.py`, `create_web_server.py`, `setup_mods.py`,
+   `create_mc_client.py`, each with cwd = repo root and the same interpreter, then exits 0.
+2. Making one step fail (e.g. invalid config for it) stops the run there with
+   `[create_servers] ERROR: <name> failed (exit code N)`, exit 1, and leaves `server-config.yaml`
+   and both `.ps1` files untouched.
+3. With no `server-config.yaml`, the written file starts with the four header lines, then
+   `subnet: 192.168.1.0/24 ...`, `webServer:`, `  authPort: 20085 ...` (with default config).
+   (`create_web_server.py` will normally have added `ica` first, which then follows.)
+4. With `subnet: 10.0.0.5/8` and an `ica` section with comments and quoted values, a re-run writes
+   `subnet: 10.0.0.0/8` and the `ica` block byte-identical, after `webServer`.
+5. `subnet: nonsense` → `ERROR: subnet 'nonsense' in ...server-config.yaml is not a subnet like 192.168.1.0/24`, exit 1.
+6. Changing `webServer.authPort` in `config.yaml` and re-running updates `authPort` in
+   `server-config.yaml`.
+7. With default `installation`, both generated scripts contain `Join-Path $ServerDir 'mc'` and
+   `Join-Path $ServerDir 'auth-server'`; both files start with the UTF-8 BOM `EF BB BF` and use
+   CRLF; a path containing `'` appears with `''`.
+8. A pre-existing `server/start-server.ps1` is deleted.
+9. `start-servers.ps1` on a machine with an address in the subnet, first run (no `lastIp`): sets
+   `server-ip=<ip>` in `server.properties` (other lines unchanged, LF endings), sets
+   `BaseURL = "https://<ip>:<authPort>"` and `Domain = "<ip>"` above the first table in
+   `config.toml`, runs `start-auth-server.ps1 <ip>`, writes `lastIp`, writes exactly one marker
+   block with `-javaagent:authlib-injector.jar=https://<ip>:<authPort>/authlib-injector` in
+   `user_jvm_args.txt`, and runs `run.bat` from `server\mc`.
+10. Second run with the same IP: `server.properties` unchanged, log `(unchanged)`,
+    `Drasl's BaseURL is already ...`, `start-auth-server.ps1` called without an argument, still one
+    marker block.
+11. With no address in the subnet: `ERROR: This machine has no IP address in <subnet> ...`, exit 1,
+    nothing modified.
+12. `stop-servers.ps1` with the server running and RCON enabled: logs the RCON reply, the server
+    saves and exits within 60 s, no forced stop, then `stop-auth-server.ps1` runs; exit 0.
+13. `stop-servers.ps1` with a wrong `rcon.password`: logs
+    `RCON stop failed: RCON login failed: rcon.password does not match`, warns, force-stops, then
+    stops the auth server.
+14. `stop-servers.ps1` with nothing running: `The Minecraft server is not running`, then the auth
+    server stop; exit 0.

@@ -17,6 +17,8 @@ Guidance for AI coding agents (Claude Code, Codex, Copilot, etc.) working in thi
 | `client/` | `installation.client`: the client launcher `.jar`, `.exe` and `.sh`, copied by `create_mc_client.py` (git-ignored) |
 | `server/` | Server-side code (TODO: backend service? server-side plugin or mod?) |
 | `src/`    | Shared or core source (TODO: confirm what goes here vs. `client/` and `server/`) |
+| `doc/user-manual.md` | For the person running the server: one-time setup (EULA, ICA and DPAPI file, Java trust, firewall), building, starting and stopping, accounts, mods, updating, what to tell players, troubleshooting. Update it when a command or setting changes |
+| `doc/spec/` | Functional specification of the scripts in `src/`, detailed enough to write them from: `00-overview.md` (purpose, architecture, design decisions), `common.md` (shared conventions, config schemas, who writes which file), and one chapter per script. Update a script's chapter in the same commit as the script |
 | `src/requirements.txt` | Python dependencies |
 | `src/config.yaml` | Install folders (`installation`), Minecraft and loader versions, EULA acceptance, `server.properties` values, Drasl auth server settings, the client launcher repository and branch (`client`), nginx ports and cert validity (`webServer`); never the ICA paths |
 | `src/create_servers.py` | Runs `create_mc_server.py`, `create_auth_server.py`, `create_web_server.py`, `setup_mods.py` and `create_mc_client.py`, then writes `subnet` and `webServer` into `server/server-config.yaml` and writes `server/start-servers.ps1` and `server/stop-servers.ps1`; ignores the `ica` section |

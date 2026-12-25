@@ -30,7 +30,7 @@ Steps:
 <authServer>/nginx/conf/nginx.conf is generated: change the settings below (or NGINX_CONF) instead.
 
 Start everything with:
-  powershell -ExecutionPolicy Bypass -File server\\start-auth-server.ps1 <IP>
+  powershell -ExecutionPolicy Bypass -File server\\auth-server\\start-auth-server.ps1 <IP>
 
 Usage:
   D:\\develop\\py-envs\\mc\\python.exe src/create_web_server.py
@@ -394,9 +394,9 @@ Optional. The new IP address nginx listens on, e.g. 192.168.1.10 or 127.0.0.1.
 0.0.0.0 (or ::) listens on all addresses; the checks then use the loopback address.
 
 .EXAMPLE
-powershell -ExecutionPolicy Bypass -File server\start-auth-server.ps1 192.168.1.10
+powershell -ExecutionPolicy Bypass -File server\auth-server\start-auth-server.ps1 192.168.1.10
 .EXAMPLE
-powershell -ExecutionPolicy Bypass -File server\start-auth-server.ps1
+powershell -ExecutionPolicy Bypass -File server\auth-server\start-auth-server.ps1
 #>
 [CmdletBinding()]
 param(
@@ -830,7 +830,7 @@ Only processes started from this server folder's nginx.exe and drasl.exe are sto
 Nothing running is not an error.
 
 .EXAMPLE
-powershell -ExecutionPolicy Bypass -File server\stop-auth-server.ps1
+powershell -ExecutionPolicy Bypass -File server\auth-server\stop-auth-server.ps1
 #>
 [CmdletBinding()]
 param()

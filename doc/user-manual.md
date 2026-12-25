@@ -1,0 +1,321 @@
+# mc-server-builder user manual
+
+This manual is for the person who sets up and runs the server. It covers:
+- the one-time setup;
+- building everything;
+- starting and stopping the servers;
+- managing mods;
+- what to tell players.
+
+How the scripts work inside is described in [spec/00-overview.md](spec/00-overview.md).
+
+## 1. What you get
+
+After a build, this machine can run the following. All are reachable at this machine's IP on the
+LAN:
+
+| Service | Port | What it is |
+|---|---|---|
+| Minecraft server (NeoForge) | 20065 | the game |
+| Auth server (Drasl, behind nginx) | 20085 (HTTPS) | player accounts and logins, and its web page for registering and managing accounts |
+| Web server (nginx) | 20095 (HTTPS) | downloads: the launcher in `/client/`, the modpacks in `/modpack/` |
+
+Players log in with accounts on your Drasl server, not with Microsoft accounts. They play with
+the launcher and the modpack that your web server offers.
+
+The ports are set in `src/config.yaml`; the ones above are the defaults.
+
+## 2. Requirements
+
+On the server machine:
+
+| Need | Used for |
+|---|---|
+| Windows with PowerShell 5.1 | running everything |
+| conda env `mc` with Python 3.15 (`D:\develop\py-envs\mc`) | the build scripts |
+| A JDK, Java 25 or newer (`JAVA_HOME` set, `java` on PATH) | the Minecraft server, and building mods and the launcher |
+| git | cloning Drasl, the launcher and source mods |
+| go, npm, node, gcc on PATH | building Drasl |
+| Your own CA: a root CA and an intermediate CA (ICA) that can sign certificates for your LAN IPs | the HTTPS certificate for the auth and web servers |
+| A fixed subnet, e.g. `192.168.1.0/24` | finding this machine's IP at start-up |
+
+## 3. One-time setup
+
+### 3.1 Python packages
+
+```powershell
+D:\develop\py-envs\mc\python.exe -m pip install -r src/requirements.txt
+```
+
+### 3.2 Accept the Minecraft EULA
+
+Read the EULA at https://aka.ms/MinecraftEULA. If you accept it, set this in `src/config.yaml`:
+
+```yaml
+minecraft:
+  eula: true
+```
+
+The scripts never accept it for you.
+
+### 3.3 The ICA, for the HTTPS certificate
+
+Each time the server's IP changes, `start-auth-server.ps1` issues a new server certificate, signed
+by your ICA. For that it needs three files:
+- the ICA's private key (PEM);
+- the ICA's certificate (PEM);
+- a file holding the key's password, encrypted with Windows DPAPI.
+
+1. **Create the password file.** Run this as the Windows user that will run the start scripts;
+   only that user can decrypt the file:
+
+   ```powershell
+   Read-Host -AsSecureString "ICA key password" | ConvertFrom-SecureString | Set-Content -Encoding ascii D:\ca\...\ica.pass.dpapi
+   ```
+
+2. **Run the build once** (section 4). It creates `server/server-config.yaml`.
+3. **Set the three paths** in `server/server-config.yaml`:
+
+   ```yaml
+   ica:
+     key: 'D:\ca\...\ica.key'
+     keyPasswordDpapiFile: 'D:\ca\...\ica.pass.dpapi'
+     cert: 'D:\ca\...\ica.crt'
+   ```
+
+   Use single quotes for Windows paths. A relative path is relative to `server/auth-server`.
+   This file is git-ignored, and no script changes these values, so keep the key and password
+   file outside the repository.
+
+The server certificate holds only the IP, not a host name. If your ICA has Name Constraints, they
+must allow your subnet's IPs.
+
+### 3.4 Make Java trust your CA
+
+The Minecraft server checks logins against `https://<IP>:20085`, so the server's Java must trust
+your root CA. Import it into the JDK's trust store, in a PowerShell window run as administrator:
+
+```powershell
+keytool -importcert -cacerts -alias mc-server-root-ca -file D:\ca\...\root-ca.crt
+```
+
+The default trust store password is `changeit`. Players need the same: see section 9.
+
+### 3.5 Firewall
+
+Allow incoming TCP on 20065, 20085 and 20095. Windows usually asks the first time `java.exe` and
+`nginx.exe` start.
+
+Don't open the RCON port (20075) to the network. It is meant for `stop-servers.ps1` on this
+machine.
+
+### 3.6 Check the settings
+
+In `src/config.yaml`, check at least:
+- **`minecraft.server.properties`:** the world name, `motd`, `max-players`, `server-port`, and
+  the RCON settings. Change `rcon.password` from its example value.
+- **`webServer`:** the ports, and the certificate validity in years.
+- **`auth_server.config.DefaultAdmins`:** the user names that are Drasl admins.
+- **`mods`:** see section 7.
+
+In `server/server-config.yaml`, after the first build, check `subnet`.
+
+## 4. Building
+
+Run only these three scripts. The other scripts in `src/` are steps of `create_servers.py`; don't
+run them yourself.
+
+| Script | Does | Needs first |
+|---|---|---|
+| `src/create_servers.py` | builds everything: the Minecraft server, Drasl, nginx, the mods, the launcher, and the start and stop scripts | nothing: run it first, and again after most changes to `src/config.yaml` |
+| `src/setup_mods.py` | gets the mods, installs the server mods, builds the modpacks | one run of `create_servers.py`: it needs the Minecraft server and the web folder |
+| `src/create_mc_client.py` | builds the launcher and puts it on the web server | one run of `create_servers.py`: it needs the web folder |
+
+Run each one with `D:\develop\py-envs\mc\python.exe <script>`, from any folder. For example:
+
+```powershell
+D:\develop\py-envs\mc\python.exe src/create_servers.py
+```
+
+- **How long it takes:** the first build takes a while, because it downloads and compiles a lot.
+  Later runs are faster.
+- **Safe to re-run:** every run keeps your world, Drasl's accounts and your `server-config.yaml`.
+- **`create_servers.py` includes the other two:** it also runs `setup_mods.py` and
+  `create_mc_client.py`. Run those two on their own only to update just the mods or just the
+  launcher.
+
+**Which to run after changing `src/config.yaml`:**
+
+| Changed | Run |
+|---|---|
+| `mods` | `setup_mods.py` |
+| `client` | `create_mc_client.py` |
+| anything else | `create_servers.py` |
+
+The start and stop scripts get their settings written in when `create_servers.py` generates
+them, and don't read `config.yaml`.
+
+## 5. Starting and stopping
+
+**Start everything.** This starts the auth server, then the Minecraft server:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File server\start-servers.ps1
+```
+
+1. **IP:** it finds this machine's IP in `subnet`.
+2. **If the IP changed since the last start:** it sets the new IP in `server.properties` and in
+   Drasl's settings, issues a new certificate, and restarts nginx on the new IP.
+3. **Auth server:** it starts Drasl and nginx, and checks that both HTTPS ports answer.
+4. **Minecraft server:** it starts in this window. Type server commands there.
+
+**Stop everything.** This stops the Minecraft server, saving the world, then the auth server.
+Run it from another window:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File server\stop-servers.ps1
+```
+
+You can also start or stop only the auth server, with
+`server\auth-server\start-auth-server.ps1 [IP]` and `server\auth-server\stop-auth-server.ps1`.
+
+## 6. Accounts
+
+Registering on Drasl needs an invite.
+
+### 6.1 The first admin account
+
+1. **Start the servers** (section 5). While Drasl has no accounts at all, it writes an invite
+   link to its log, `server\auth-server\drasl\logs\drasl.err.log`.
+2. **Open the link,** replacing its host with `https://<IP>:20085`, and register with a user name
+   from `DefaultAdmins` (e.g. `mcgm`). That account is an admin.
+
+### 6.2 Player accounts
+
+1. **Create an invite:** log in as an admin at `https://<IP>:20085`, and create an invite on the
+   admin page.
+2. **Send it:** give the invite link to the player.
+
+## 7. Managing mods
+
+Mods are listed under `mods` in `src/config.yaml`.
+
+### 7.1 Each entry
+
+| Field | Meaning |
+|---|---|
+| `id` | a unique name; other mods' `deps` use it |
+| `name` | for a Modrinth mod, its project slug, as in `modrinth.com/mod/<slug>`. For a mod built from source, a display name |
+| `client` | `true`: in the players' modpack (default `false`) |
+| `server` | `true`: installed on the server (default `false`) |
+| `admin` | `true`: only in the admins' modpack (default `false`; needs `client: true`) |
+| `src` | build it from source instead of downloading it from Modrinth: `repo`, `tag` or `branch` (default `main`), `deps` |
+
+### 7.2 Examples
+
+```yaml
+mods:
+  - id: journeymap            # from Modrinth: latest release for this Minecraft version
+    name: journeymap
+    client: true
+    server: true
+  - id: ts_common             # built from source, at the main branch
+    name: TS Common
+    client: true
+    server: true
+    src:
+      repo: https://github.com/sjiagc/mc-ts-common.git
+  - id: ts_blocks             # built after ts_common, against it
+    client: true
+    server: true
+    src:
+      repo: https://github.com/sjiagc/mc-ts-blocks.git
+      deps: [ts_common]
+  - id: advanced-xray         # admins only
+    client: true
+    admin: true
+    src:
+      repo: https://github.com/sjiagc/mc-ts-xray.git
+      branch: ts/release
+```
+
+### 7.3 Applying changes
+
+After changing the list, run:
+
+```powershell
+D:\develop\py-envs\mc\python.exe src/setup_mods.py
+```
+
+Then restart the Minecraft server, and tell players to update their modpack.
+
+### 7.4 Things to know
+
+- **Modrinth mods:** `setup_mods.py` takes the newest *release* for your Minecraft version and
+  NeoForge. If a mod needs another mod that isn't in the list, it stops and tells you which one
+  to add.
+- **Source mods** are built with Gradle on every run. They must use a Gradle wrapper, and read
+  `mvn_repo` from `local.properties` so they can publish to, and build against, `build/mvn-repo`.
+- **Two modpacks:**
+  - `/modpack/<version>/` is the players' pack, without admin mods.
+  - `/modpack/<version>-admin/` has every client mod, admin ones included.
+
+  **Anyone who can reach the web server can download either one.** Don't treat the admin pack as
+  secret.
+- **Hand-added jars:** jars you put into `server/mc/mods` yourself are left alone. The script only
+  replaces or removes jars it installed.
+
+## 8. Updating
+
+| To update | Do |
+|---|---|
+| Minecraft or NeoForge | change `minecraft.version` (or `loader.version`) in `src/config.yaml`, run `create_servers.py` |
+| Drasl | leave `auth_server.version: null` for the newest release (or set a tag), run `create_servers.py` |
+| nginx | run `create_servers.py` (it takes the newest stable version), then `start-auth-server.ps1 <IP>` once, because an nginx update resets its listen IP |
+| Mods | run `setup_mods.py` (Modrinth mods move to their newest release; source mods are rebuilt from their branch or tag) |
+| The launcher | run `create_mc_client.py` (rebuilds from `client.branch`) |
+
+Stop the servers before updating the Minecraft server, Drasl or nginx.
+
+## 9. For players
+
+Send your players these steps:
+
+1. **Trust the CA.** Import the server's root CA certificate (you send it to them) into:
+   - their **browser** or Windows, for the account pages;
+   - the **Java** the launcher and the game use, for logging in:
+     `keytool -importcert -cacerts -alias mc-server-root-ca -file root-ca.crt`
+2. **Register.** Open the invite link you sent them and create an account.
+3. **Get the launcher** from `https://<IP>:20095/client/`:
+   - Windows: `HMCL-<version>.exe`;
+   - Linux or macOS: `.sh` or `.jar`.
+
+   It needs Java. Windows may warn that the `.exe` is unsigned: click *More info* → *Run anyway*.
+4. **Add the account.** In the launcher, add an authlib-injector account with the server
+   `https://<IP>:20085/authlib-injector`, and log in with the Drasl user name and password.
+5. **Install the modpack.** Download `https://<IP>:20095/modpack/<version>/<name>-<version>.mrpack`,
+   and import it in the launcher as a modpack. Admins use the one in `<version>-admin/` instead.
+6. **Play.** Connect to `<IP>:20065`.
+
+The launcher calls itself "unofficial". That's expected: it is a custom build.
+
+## 10. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| A build step stops with `ERROR: ...` | The message says what to fix. For example: a tool is not on PATH; a mod needs another mod. If it tells you to run `create_mc_server.py` or `create_web_server.py` first, run `create_servers.py` |
+| `... is not set in server-config.yaml; set the ICA paths there` | Set the `ica` paths (section 3.3) |
+| `Could not decrypt ... with DPAPI` | Create the password file again, as the user who runs the start script |
+| `openssl verify failed ... permitted subtree violation` | The ICA's Name Constraints don't allow this IP: check `subnet` and the ICA |
+| The start script says a port doesn't answer | Look in `server\auth-server\nginx\logs\error.log` and `server\auth-server\drasl\logs\`. Check that nothing else uses 20085 or 20095 |
+| nginx listens on 127.0.0.1 after an update | Run `server\auth-server\start-auth-server.ps1 <IP>` once |
+| The IP changed but nothing was updated | Delete `server\lastIp`, and start again |
+| Players can't log in to the game | Their Java, or the server's, doesn't trust the CA (section 3.4 and section 9), or the server was started without `start-servers.ps1`, which sets up authlib-injector |
+| `WARNING: could not remove everything in build\mods-src\...` | Another program has that folder open (an editor, Explorer). Close it; the build went on anyway |
+| A source mod fails to build | Read the Gradle output above the error. Often a mod's `deps` changed name or version: fix it in the mod's repository |
+
+### 10.1 Logs
+
+- **Minecraft:** `server\mc\logs\latest.log`
+- **Drasl:** `server\auth-server\drasl\logs\drasl.out.log` and `drasl.err.log`
+- **nginx:** `server\auth-server\nginx\logs\`
