@@ -12,7 +12,7 @@ minecraft:
                            # create_mc_server.py writes eula=true only when this is true
 
   server:
-    properties:            # written into server/mc/server.properties
+    properties:            # written into <server>/server.properties
       level-name: green-hill
       max-players: 20
       motd: Green Hill
@@ -31,19 +31,19 @@ loader:
 auth_server:               # Drasl auth server, built by create_auth_server.py
   repository: https://github.com/unmojang/drasl
   version: null            # release tag, e.g. "v4.0.2"; null = latest release tag (highest vX.Y.Z)
-  config:                  # top-level keys written into server/mc-auth-server/config.toml
+  config:                  # top-level keys written into <authServer>/drasl/config.toml
     Domain: localhost
     BaseURL: http://localhost:25585
     ListenAddress: 127.0.0.1:25585
     DefaultAdmins:
       - mcgm
-    # Relative to the folder drasl.exe is started from (server/mc-auth-server).
+    # Drasl's own settings: relative to its folder, <authServer>/drasl, where it is started.
     DataDirectory: "."
     StateDirectory: ./state
 
-webServer:                 # nginx (create_web_server.py) and server/start-auth-server.ps1
+webServer:                 # nginx (create_web_server.py) and <authServer>/start-auth-server.ps1
   authPort: 20085          # HTTPS reverse proxy to Drasl
-  webPort: 20095           # HTTPS web content from server/www
+  webPort: 20095           # HTTPS web content from <authServer>/www
   certValidityYears: 5     # validity of the generated server certificate (capped at the ICA's expiry)
 
 mods:                      # Modrinth projects (https://modrinth.com) for setup_mods.py, which takes

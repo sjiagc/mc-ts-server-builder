@@ -367,8 +367,8 @@ Starts the Drasl auth server behind nginx, listening on the given IP.
 .DESCRIPTION
 The ICA paths (ica.key, ica.keyPasswordDpapiFile, ica.cert) are read from server-config.yaml
 (@@SERVER_CONFIG_REL@@ from this script); they are needed only with -ListenIp. Set them there
-(create_web_server.py adds the section with null values); relative paths are relative to that
-file's folder. The other settings (webServer, auth_server.config.ListenAddress) were taken from
+(create_web_server.py adds the section with null values); relative paths are relative to this
+script's folder. The other settings (webServer, auth_server.config.ListenAddress) were taken from
 src/config.yaml when create_web_server.py generated this script: re-run it after changing them.
 
 With -ListenIp (the IP changed, or the first start):
@@ -580,7 +580,7 @@ if (-not $newIp) {
     }
     function Resolve-ConfigPath([string]$Value) {
         $path = [Environment]::ExpandEnvironmentVariables($Value)
-        if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path (Split-Path $ServerConfig -Parent) $path }
+        if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $ServerDir $path }
         return [System.IO.Path]::GetFullPath($path)
     }
     $IcaKey = Resolve-ConfigPath $configValues['ica.key']
@@ -910,14 +910,14 @@ if ($drasl.Count -eq 0) {
 # --- server-config.yaml ------------------------------------------------------------------
 
 SERVER_CONFIG_HEADER = (
-    "# Settings for server/start-servers.ps1 and server/start-auth-server.ps1.\n"
+    "# Settings for start-servers.ps1 (in this folder) and <authServer>/start-auth-server.ps1.\n"
     "# create_servers.py writes subnet (keeping an existing value) and webServer; create_web_server.py\n"
     "# adds the ica section with null values if it is missing. Set the ica paths here: no script\n"
     "# overwrites them, and they are not in src/config.yaml.\n"
 )
 ICA_SECTION = (
     "ica:                         # read by start-auth-server.ps1 when it issues the server certificate\n"
-    "  key: null                  # ICA private key (PEM); relative paths are relative to this folder\n"
+    "  key: null                  # ICA private key (PEM); relative paths are relative to <authServer>\n"
     "  keyPasswordDpapiFile: null # the key's password, encrypted with Windows DPAPI\n"
     "  cert: null                 # ICA certificate (PEM)\n"
 )

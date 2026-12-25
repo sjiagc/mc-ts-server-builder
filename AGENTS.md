@@ -99,6 +99,11 @@ D:\develop\py-envs\mc\python.exe src/setup_mods.py
 
 - Primary OS is Windows. Use cross-platform path handling (no hardcoded `\` or `/`
   separators), and make scripts work in both PowerShell and POSIX shells where practical.
+- Every script must work when called from any folder; never depend on the current directory.
+  Scripts in `src/` resolve relative paths (including those in `config.yaml`) against the repo root.
+  Scripts in `server/` resolve relative paths against their own folder (`$PSScriptRoot`), including
+  the ICA paths in `server-config.yaml`, which `<authServer>/start-auth-server.ps1` reads.
+  Drasl's own `DataDirectory`/`StateDirectory` are the exception: Drasl reads them relative to its folder.
 - Don't commit generated server files: world data, `logs/`, downloaded jars, `eula.txt`
   acceptance, or the build output.
 
