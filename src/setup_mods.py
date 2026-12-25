@@ -1,26 +1,40 @@
-"""Download the mods listed in src/config.yaml and install them for the server and the client modpack.
+"""Get the mods listed in src/config.yaml and install them for the server and the client modpack.
 
-Mods come from Modrinth (https://modrinth.com). For each entry in mods, the latest release
-(not beta or alpha) for minecraft.version and loader.type is used.
+Each entry in mods has an id (unique; deps refer to it) and comes from one of two places:
+  - Modrinth (https://modrinth.com), when it has no src: name is the Modrinth project, and the
+    latest release (not beta or alpha) for minecraft.version and loader.type is used.
+  - Its source, when it has src: repo (a git repository), tag or branch (default branch main),
+    and deps (ids of other mods in mods that it is built against). It is built with Gradle.
 
 Steps:
   1. Check that the Minecraft server is installed in installation.server (default server/mc)
      and that <authServer>/www exists (installation.authServer, default server/auth-server);
      stop with an error if not. Run create_mc_server.py and create_web_server.py first.
-  2. Resolve each mod's version and download its jar into build/mods (SHA-512 checked; jars
-     already there are reused). A required dependency that is not in mods is an error.
-  3. Mods with server: true are copied into <server>/mods. Jars this script copied there before
+  2. Resolve each Modrinth mod's version and download its jar into build/mods (SHA-512 checked;
+     jars already there are reused). A required dependency that is not in mods is an error.
+  3. Build the mods with src, each after its deps (a dependency cycle is an error):
+       a. Clone src.repo at the tag or branch into build/mods-src/<id> (or update an existing
+          clone, discarding local changes and old build output).
+       b. Set mvn_repo=<build/mvn-repo> in local.properties in the clone's folder, so the mod
+          can publish to that local Maven repository and build against its deps published there.
+       c. Build it (gradlew build) and publish it (gradlew publish), with the JDK at JAVA_HOME
+          or on PATH. The mod's jar is the one in build/libs without a classifier (not -sources,
+          -javadoc, -dev...).
+     They are rebuilt on every run. A mod with src may be neither client nor server: then it is
+     only built and published, for other mods to build against.
+  4. Mods with server: true are copied into <server>/mods. Jars this script copied there before
      that are no longer wanted (removed from mods, or replaced by a newer version) are deleted;
      other jars in <server>/mods are left alone. The list is kept in
      <server>/mods/.mc-server-builder-mods.json.
-  4. Mods with client: true make up the modpack in <authServer>/www/modpack/<minecraft.version>/,
+  5. Mods with client: true make up the modpack in <authServer>/www/modpack/<minecraft.version>/,
      rebuilt on each run:
        mods/                 the client mod jars
        modpack.json          an index: Minecraft and loader versions, and each mod's file,
                              version, size and SHA-512
        <name>.mrpack         the same pack in Modrinth's modpack format, which launchers such as
                              Prism Launcher and the Modrinth App can import; it downloads the
-                             jars from Modrinth
+                             Modrinth mods from Modrinth and carries the mods built from source
+                             in its overrides/mods folder
 
 Restart the Minecraft server after changing its mods.
 
@@ -32,8 +46,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import stat
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -43,12 +60,19 @@ from pathlib import Path
 
 import yaml
 
-from installation import BUILD_DIR, CONFIG_PATH, installation_dirs
+from installation import BUILD_DIR, CONFIG_PATH, ROOT_DIR, installation_dirs
 
 MODS_BUILD_DIR = BUILD_DIR / "mods"
+MODS_SRC_DIR = BUILD_DIR / "mods-src"
+MVN_REPO = BUILD_DIR / "mvn-repo"
 MODRINTH_API = "https://api.modrinth.com/v2"
 USER_AGENT = "mc-server-builder"
 SERVER_MANIFEST_NAME = ".mc-server-builder-mods.json"
+GRADLEW = "gradlew.bat" if os.name == "nt" else "gradlew"
+DEFAULT_BRANCH = "main"
+# Jars in build/libs that are not the mod itself.
+CLASSIFIER_JARS = re.compile(r"-(sources|javadoc|dev|slim|api|all|shadow|test-?fixtures|tests?)\.jar$")
+ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 class BuildError(Exception):
@@ -57,6 +81,27 @@ class BuildError(Exception):
 
 def log(message: str) -> None:
     print(f"[setup_mods] {message}", flush=True)
+
+
+def run(command: list[str], cwd: Path, what: str, env: dict | None = None) -> str:
+    """Run a command, echoing its output; raise BuildError if it fails. Returns stdout."""
+    log(f"{what}: {' '.join(command)}")
+    result = subprocess.run(
+        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+    )
+    if result.stdout:
+        print(result.stdout, end="" if result.stdout.endswith("\n") else "\n", flush=True)
+    if result.returncode != 0:
+        raise BuildError(f"{what} failed (exit code {result.returncode})")
+    return result.stdout
+
+
+def require_tool(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        raise BuildError(f"{name} was not found on PATH")
+    return path
 
 
 def _open(url: str, timeout: int = 60):
@@ -90,19 +135,51 @@ def load_config() -> dict:
     mods = config.get("mods") or []
     if not isinstance(mods, list):
         raise BuildError(f"mods in {CONFIG_PATH} must be a list")
-    names = set()
+    validate_mods(mods)
+    return config
+
+
+def validate_mods(mods: list) -> None:
+    ids: set[str] = set()
+    names: set[str] = set()
     for index, mod in enumerate(mods):
-        if not isinstance(mod, dict) or not mod.get("name"):
-            raise BuildError(f"mods[{index}] in {CONFIG_PATH} needs a name (a Modrinth project slug or id)")
+        if not isinstance(mod, dict) or not mod.get("id"):
+            raise BuildError(f"mods[{index}] in {CONFIG_PATH} needs an id")
+        mod_id = str(mod["id"])
+        where = f"mods[{index}] ({mod_id})"
+        if not ID_PATTERN.fullmatch(mod_id):
+            raise BuildError(f"{where}: the id may contain only letters, digits, '.', '_' and '-'")
+        if mod_id in ids:
+            raise BuildError(f"The id {mod_id} is used twice in mods")
+        ids.add(mod_id)
         for side in ("client", "server"):
             if not isinstance(mod.get(side, False), bool):
-                raise BuildError(f"mods[{index}].{side} ({mod['name']}) must be true or false")
-        if not mod.get("client") and not mod.get("server"):
-            raise BuildError(f"mods[{index}] ({mod['name']}) is neither client nor server: set one to true")
-        if mod["name"] in names:
-            raise BuildError(f"{mod['name']} is listed twice in mods")
-        names.add(mod["name"])
-    return config
+                raise BuildError(f"{where}: {side} must be true or false")
+
+        src = mod.get("src")
+        if src is None:
+            if not mod.get("name"):
+                raise BuildError(f"{where} needs a name (a Modrinth project slug or id), or a src section")
+            if mod["name"] in names:
+                raise BuildError(f"The Modrinth project {mod['name']} is listed twice in mods")
+            names.add(mod["name"])
+            if not mod.get("client") and not mod.get("server"):
+                raise BuildError(f"{where} is neither client nor server: set one to true")
+            continue
+
+        if not isinstance(src, dict) or not src.get("repo"):
+            raise BuildError(f"{where}: src needs a repo (a git repository)")
+        if src.get("tag") and src.get("branch"):
+            raise BuildError(f"{where}: src has both a tag and a branch; give one")
+        deps = src.get("deps") or []
+        if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+            raise BuildError(f"{where}: src.deps must be a list of mod ids")
+    for mod in mods:
+        for dep in (mod.get("src") or {}).get("deps") or []:
+            if dep not in ids:
+                raise BuildError(f"{mod['id']} depends on {dep}, which is not an id in mods")
+            if dep == mod["id"]:
+                raise BuildError(f"{mod['id']} depends on itself")
 
 
 def installed_neoforge_version(server_dir: Path) -> str:
@@ -146,6 +223,7 @@ def resolve(mod: dict, minecraft_version: str, loader: str) -> dict:
         if mod.get(side) and project.get(f"{side}_side") == "unsupported":
             log(f"WARNING: {name} is marked {side}: true, but Modrinth says it does not run on the {side}")
     return {
+        "id": str(mod["id"]),
         "name": name,
         "project_id": project["id"],
         "slug": project["slug"],
@@ -205,6 +283,134 @@ def download(mod: dict) -> Path:
     return path
 
 
+# --- mods built from source ------------------------------------------------------------------------
+
+
+def build_order(mods: list[dict]) -> list[dict]:
+    """The mods with src, each after the mods with src it depends on; a cycle is an error."""
+    by_id = {str(mod["id"]): mod for mod in mods if mod.get("src") is not None}
+    order: list[dict] = []
+    state: dict[str, str] = {}  # id -> "visiting" or "done"
+
+    def visit(mod_id: str, path: list[str]) -> None:
+        if state.get(mod_id) == "done":
+            return
+        if state.get(mod_id) == "visiting":
+            cycle = path[path.index(mod_id):] + [mod_id]
+            raise BuildError(f"The mods depend on each other in a cycle: {' -> '.join(cycle)}")
+        state[mod_id] = "visiting"
+        for dep in by_id[mod_id]["src"].get("deps") or []:
+            if dep in by_id:  # deps on Modrinth mods need no build
+                visit(dep, path + [mod_id])
+        state[mod_id] = "done"
+        order.append(by_id[mod_id])
+
+    for mod_id in by_id:  # in config order, where the deps allow
+        visit(mod_id, [])
+    return order
+
+
+def find_java() -> None:
+    """Gradle runs on JAVA_HOME, or the java on PATH; fail early with a clear message if neither."""
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home and (Path(java_home) / "bin" / ("java.exe" if os.name == "nt" else "java")).exists():
+        log(f"Building with the JDK at JAVA_HOME={java_home}")
+    elif shutil.which("java"):
+        log(f"Building with the java on PATH: {shutil.which('java')}")
+    else:
+        raise BuildError("No JDK found to build the mods with src: set JAVA_HOME or put java on PATH")
+
+
+def checkout_source(git: str, mod: dict, clone: Path) -> str:
+    """Clone or update the mod's source at its tag or branch; return a description of the commit."""
+    src = mod["src"]
+    ref = str(src.get("tag") or src.get("branch") or DEFAULT_BRANCH)  # str: YAML reads 1.0 as a number
+    if (clone / ".git").exists():
+        run([git, "remote", "set-url", "origin", src["repo"]], clone, "Setting the remote")
+        if src.get("tag"):
+            run([git, "fetch", "--depth", "1", "--force", "origin", "tag", ref], clone, f"Fetching tag {ref}")
+            run([git, "-c", "advice.detachedHead=false", "checkout", "--force", ref], clone, f"Checking out {ref}")
+        else:
+            run([git, "fetch", "--depth", "1", "origin", ref], clone, f"Fetching branch {ref}")
+            run([git, "checkout", "--force", "-B", ref, "FETCH_HEAD"], clone, f"Checking out {ref}")
+        run([git, "clean", "-fdx"], clone, "Cleaning the clone")  # old build output too
+    else:
+        if clone.exists():
+            raise BuildError(f"{clone} exists but is not a git clone; delete it and re-run")
+        clone.parent.mkdir(parents=True, exist_ok=True)
+        run(
+            [git, "-c", "advice.detachedHead=false", "clone", "--depth", "1", "--branch", ref, src["repo"], str(clone)],
+            ROOT_DIR, f"Cloning {src['repo']} at {ref}",
+        )
+    return f"{ref} at " + run([git, "log", "-1", "--format=%h"], clone, "Reading the commit").strip()
+
+
+def write_local_properties(clone: Path) -> None:
+    """Set mvn_repo in the clone's local.properties, keeping any other lines in it."""
+    path = clone / "local.properties"
+    # Forward slashes: a backslash starts an escape in a .properties file.
+    line = f"mvn_repo={MVN_REPO.resolve().as_posix()}"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    lines = [existing for existing in lines if not re.match(r"\s*mvn_repo\s*[=:]", existing)] + [line]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    log(f"Wrote {line} into {path}")
+
+
+def mod_jar(mod_id: str, clone: Path) -> Path:
+    libs = clone / "build" / "libs"
+    jars = sorted(p for p in libs.glob("*.jar") if not CLASSIFIER_JARS.search(p.name)) if libs.is_dir() else []
+    if len(jars) != 1:
+        found = ", ".join(p.name for p in jars) or "none"
+        raise BuildError(f"Expected one mod jar (without a classifier) in {libs} for {mod_id}; found {found}")
+    return jars[0]
+
+
+def build_from_source(git: str, mod: dict) -> dict:
+    """Clone, build and publish one mod; return its entry, like resolve() does for Modrinth mods."""
+    mod_id = str(mod["id"])
+    clone = MODS_SRC_DIR / mod_id
+    log(f"=== Building {mod_id} from {mod['src']['repo']}")
+    commit = checkout_source(git, mod, clone)
+    write_local_properties(clone)
+
+    gradlew = clone / GRADLEW
+    if not gradlew.exists():
+        raise BuildError(f"{mod_id} has no {GRADLEW} in {clone}: only Gradle builds are supported")
+    if os.name != "nt":
+        gradlew.chmod(gradlew.stat().st_mode | stat.S_IXUSR)
+    run([str(gradlew), "build", "--no-daemon"], clone, f"Building {mod_id}")
+    run([str(gradlew), "publish", "--no-daemon"], clone, f"Publishing {mod_id} to {MVN_REPO}")
+
+    jar = mod_jar(mod_id, clone)
+    data = jar.read_bytes()
+    log(f"Built {jar.name} ({commit})")
+    return {
+        "id": mod_id,
+        "name": str(mod.get("name") or mod_id),
+        "title": str(mod.get("name") or mod_id),
+        "version": commit,
+        "file": jar.name,
+        "size": len(data),
+        "sha1": hashlib.sha1(data).hexdigest(),
+        "sha512": hashlib.sha512(data).hexdigest(),
+        "client": bool(mod.get("client")),
+        "server": bool(mod.get("server")),
+        "src": {"repo": mod["src"]["repo"], "ref": commit},
+        "path": jar,
+    }
+
+
+def build_sources(mods: list[dict]) -> list[dict]:
+    MVN_REPO.mkdir(parents=True, exist_ok=True)
+    order = build_order(mods)
+    if not order:
+        return []
+    git = require_tool("git")
+    find_java()
+    log(f"Building {len(order)} mods from source, in this order: {', '.join(str(m['id']) for m in order)}")
+    return [build_from_source(git, mod) for mod in order]
+
+
 # --- server -------------------------------------------------------------------------------------
 
 
@@ -257,9 +463,10 @@ def build_modpack(config: dict, mods: list[dict], jars: dict[str, Path], www_dir
         "loader": {"type": "neoforge", "version": neoforge},
         "mods": [
             {
-                "name": mod["name"], "title": mod["title"], "version": mod["version"],
+                "id": mod["id"], "name": mod["name"], "title": mod["title"], "version": mod["version"],
                 "file": f"mods/{mod['file']}", "size": mod["size"], "sha512": mod["sha512"],
-                "modrinth": {"project": mod["project_id"], "version": mod["version_id"]},
+                **({"src": mod["src"]} if "src" in mod else
+                   {"modrinth": {"project": mod["project_id"], "version": mod["version_id"]}}),
             }
             for mod in mods
         ],
@@ -280,6 +487,7 @@ def build_modpack(config: dict, mods: list[dict], jars: dict[str, Path], www_dir
                 "fileSize": mod["size"],
             }
             for mod in mods
+            if "src" not in mod
         ],
         "dependencies": {"minecraft": minecraft_version, "neoforge": neoforge},
     }
@@ -287,6 +495,10 @@ def build_modpack(config: dict, mods: list[dict], jars: dict[str, Path], www_dir
     mrpack = pack_dir / f"{file_name}-{minecraft_version}.mrpack"
     with zipfile.ZipFile(mrpack, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("modrinth.index.json", json.dumps(mrpack_index, indent=2))
+        # Mods built from source are not on Modrinth: launchers copy overrides/ into the instance.
+        for mod in mods:
+            if "src" in mod:
+                zf.write(jars[mod["file"]], f"overrides/mods/{mod['file']}")
     log(f"Client modpack: {len(mods)} mods in {pack_dir} (and {mrpack.name})")
 
 
@@ -305,15 +517,24 @@ def main() -> int:
         minecraft_version = str(config["minecraft"]["version"])
         mods = config.get("mods") or []
         log(f"Minecraft {minecraft_version}, NeoForge {neoforge}: {len(mods)} mods in config.yaml")
-        resolved = [resolve(mod, minecraft_version, "neoforge") for mod in mods]
+        resolved = [resolve(mod, minecraft_version, "neoforge") for mod in mods if mod.get("src") is None]
         for mod in resolved:
             sides = " and ".join(side for side in ("client", "server") if mod[side])
-            log(f"  {mod['name']}: {mod['version']} ({mod['file']}) for {sides}")
+            log(f"  {mod['id']}: {mod['version']} ({mod['file']}) for {sides}")
         check_dependencies(resolved)
         jars = {mod["file"]: download(mod) for mod in resolved}
 
-        install_server_mods([m for m in resolved if m["server"]], jars, server_dir)
-        build_modpack(config, [m for m in resolved if m["client"]], jars, www_dir, neoforge)
+        built = build_sources(mods)
+        for mod in built:
+            if mod["file"] in jars:
+                raise BuildError(f"{mod['id']} builds {mod['file']}, a file name another mod already has")
+            jars[mod["file"]] = mod["path"]
+        # In config.yaml order.
+        order = {str(mod["id"]): index for index, mod in enumerate(mods)}
+        everything = sorted(resolved + built, key=lambda m: order[m["id"]])
+
+        install_server_mods([m for m in everything if m["server"]], jars, server_dir)
+        build_modpack(config, [m for m in everything if m["client"]], jars, www_dir, neoforge)
     except BuildError as error:
         log(f"ERROR: {error}")
         return 1

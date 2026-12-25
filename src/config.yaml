@@ -52,14 +52,45 @@ webServer:                 # nginx (create_web_server.py) and <authServer>/start
   webPort: 20095           # HTTPS web content from <authServer>/www
   certValidityYears: 5     # validity of the generated server certificate (capped at the ICA's expiry)
 
-mods:                      # Modrinth projects (https://modrinth.com) for setup_mods.py, which takes
-                           # the latest release for minecraft.version and loader.type. Each entry:
-                           #   name:   Modrinth project slug (as in modrinth.com/mod/<slug>) or project id
+mods:                      # mods for setup_mods.py: from Modrinth (https://modrinth.com), the latest
+                           # release for minecraft.version and loader.type, or built from source. Each entry:
+                           #   id:     unique; src.deps refer to it
+                           #   name:   Modrinth project slug (as in modrinth.com/mod/<slug>) or project id;
+                           #           for a mod with src, just a display name (optional)
                            #   client: true to put it in the client modpack, <authServer>/www/modpack/<minecraft.version>
                            #   server: true to install it into <server>/mods
-  - name: worldedit        # server-side only: players use it on the server without installing it
+                           #   src:    build it from source instead of downloading it from Modrinth:
+                           #     repo:   git repository; built with its Gradle wrapper (gradlew build, then
+                           #             gradlew publish), with mvn_repo=<build/mvn-repo> in local.properties
+                           #     tag:    tag to build, or
+                           #     branch: branch to build (default main)
+                           #     deps:   ids of mods in this list that it is built against; they are built first
+                           #   A mod with src may be neither client nor server: it is then only built and published.
+  - id: worldedit
+    name: worldedit        # server-side only: players use it on the server without installing it
     client: false
     server: true
-  - name: journeymap       # client map; on the server too for its server-side settings
+  - id: journeymap
+    name: journeymap       # client map; on the server too for its server-side settings
     client: true
     server: true
+  - id: ts_common
+    name: TS Common
+    client: true
+    server: true
+    src:
+      repo: https://github.com/sjiagc/mc-ts-common.git
+  - id: ts_floatingbase
+    name: TS Floating Base
+    client: true
+    server: true
+    src:
+      repo: https://github.com/sjiagc/mc-ts-floatingbase.git
+      deps: [ts_common]
+  - id: ts_blocks
+    name: TS Blocks
+    client: true
+    server: true
+    src:
+      repo: https://github.com/sjiagc/mc-ts-blocks.git
+      deps: [ts_common]
