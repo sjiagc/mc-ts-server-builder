@@ -2,13 +2,16 @@
 
 Fixed:
   build/                        downloads and build trees (Drasl clone, nginx zip, mods)
-  server/                       start-servers.ps1, stop-servers.ps1, server-config.yaml, lastIp
 
 From installation in src/config.yaml (relative paths are relative to the repo root):
   client      (default client)              the Minecraft client
   server      (default server/mc)           the Minecraft server
   authServer  (default server/auth-server)  drasl/, nginx/, www/, start-auth-server.ps1,
                                             stop-auth-server.ps1
+
+Next to authServer, in its parent folder (servers_dir, default server/):
+  start-servers.ps1, stop-servers.ps1, server-config.yaml (its mcServer.path points to the
+  Minecraft server), lastIp
 """
 
 from __future__ import annotations
@@ -20,7 +23,6 @@ SRC_DIR = Path(__file__).resolve().parent
 ROOT_DIR = SRC_DIR.parent
 CONFIG_PATH = SRC_DIR / "config.yaml"
 BUILD_DIR = ROOT_DIR / "build"
-SERVERS_DIR = ROOT_DIR / "server"
 
 DEFAULTS = {
     "client": "client",
@@ -38,6 +40,11 @@ def installation_dirs(config: dict) -> dict[str, Path]:
         path = Path(os.path.expandvars(os.path.expanduser(str(value))))
         dirs[key] = path if path.is_absolute() else (ROOT_DIR / path).resolve()
     return dirs
+
+
+def servers_dir(dirs: dict[str, Path]) -> Path:
+    """The folder next to installation.authServer, for the files that run both servers."""
+    return dirs["authServer"].parent
 
 
 def windows_relative(target: Path, base: Path) -> str:

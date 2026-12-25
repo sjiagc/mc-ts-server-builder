@@ -40,9 +40,10 @@ scripts that start and stop the servers.
 
 - **One configuration file.** `src/config.yaml` is the single source of truth for versions,
   ports, install folders and mods. No script hardcodes a version.
-- **Machine-specific settings and secrets stay outside git.** `server/server-config.yaml` is
-  git-ignored. It holds:
+- **Machine-specific settings and secrets stay outside git.** `server-config.yaml` (next to the
+  auth server folder, by default `server/server-config.yaml`) is git-ignored. It holds:
   - the subnet;
+  - the Minecraft server's folder (`mcServer.path`);
   - the paths to the intermediate CA (ICA) key, its DPAPI-encrypted password file, and its
     certificate.
 
@@ -52,7 +53,9 @@ scripts that start and stop the servers.
   `server-config.yaml`.
 - **Build time vs. run time.** The Python scripts run at build time. They write PowerShell
   scripts with the settings they need already written in, so at run time nothing reads
-  `config.yaml` and nothing needs Python. After changing `config.yaml`, re-run the build.
+  `config.yaml` and nothing needs Python. After changing `config.yaml`, re-run the build. The
+  machine-specific settings, the Minecraft server's folder among them, are read at run time from
+  `server-config.yaml` instead.
 - **Callable from any folder.** Scripts never depend on the current directory:
   - The Python scripts resolve relative paths against the repository root.
   - The generated PowerShell scripts resolve them against their own folder.
@@ -82,7 +85,7 @@ it needs the server and the `www` folder. It then writes the top-level start and
 
 `create_mc_client.py` is not one of its steps: the launcher build is slow and changes rarely, so
 it runs on its own, after `create_servers.py`. It stops at once if `<authServer>/www` or
-`server/start-servers.ps1` is missing.
+`start-servers.ps1` (next to `<authServer>`) is missing.
 
 | Script | Builds |
 |---|---|
@@ -100,7 +103,12 @@ it runs on its own, after `create_servers.py`. It stops at once if `<authServer>
 | `installation.authServer` | `server/auth-server` | `drasl/`, `nginx/`, `www/`, the auth-server scripts |
 | `installation.client` | `client` | the client launcher |
 | `build/` | fixed | downloads and source clones, `mvn-repo/` |
-| `server/` | fixed | the top-level start and stop scripts, `server-config.yaml`, `lastIp` |
+| `<authServer>`'s parent folder | `server/` | the top-level start and stop scripts, `server-config.yaml`, `lastIp` |
+
+The top-level scripts sit next to the auth server folder, so they move with
+`installation.authServer`. They find the Minecraft server through `mcServer.path` in
+`server-config.yaml`, which `create_servers.py` sets to `installation.server` only when it has no
+value yet.
 
 The full list of who writes which file is in [common.md](common.md) §6.
 
@@ -145,6 +153,7 @@ Stopping goes in the reverse order:
 | A new certificate is issued only when the IP changes (`lastIp`) | Issuing needs the ICA key; without a new IP, the existing certificate stays valid |
 | The ICA key's password is stored DPAPI-encrypted, and its paths only in `server-config.yaml` | No secret or private path is in git or in a generated script |
 | Java must already trust the ICA (e.g. in the JDK's `cacerts`) | The scripts don't manage a truststore |
+| The top-level scripts find the Minecraft server through `mcServer.path` in `server-config.yaml`, which a re-run keeps | The server folder is a machine-specific setting: it can be pointed elsewhere by hand without regenerating the scripts, and a build does not overwrite it |
 | The `-javaagent` line goes into `user_jvm_args.txt`, between marker lines | `run.bat` passes its own arguments after the main class, where the JVM doesn't read them |
 | Drasl is started through `cmd /c` | With `Start-Process -RedirectStandardOutput`, Drasl would inherit PowerShell's output handles |
 | Mods built from source publish to a shared local Maven repository, `build/mvn-repo` | This is how a mod's `deps` reach it: each mod publishes there, and the mods that depend on it resolve it from there, in build order |

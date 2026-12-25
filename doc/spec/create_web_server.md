@@ -13,8 +13,9 @@
     intermediate CA (ICA) and sets the nginx listen IP. Then it starts Drasl and nginx and checks
     both ports.
   - `stop-auth-server.ps1`: stops nginx, then Drasl.
-- It adds an `ica` section with null values to `server/server-config.yaml` if that section is
-  missing. The user fills in the ICA paths there by hand.
+- It adds an `ica` section with null values to `server-config.yaml` if that section is
+  missing. That file is next to `<authServer>`, in its parent folder (default
+  `server/server-config.yaml`). The user fills in the ICA paths there by hand.
 
 `<authServer>` is `installation.authServer` from `src/config.yaml` (default `server/auth-server`,
 resolved against the repo root).
@@ -58,8 +59,9 @@ is used.
 |------|---------|
 | `CONFIG_PATH` | `<repo>/src/config.yaml` |
 | `BUILD_DIR` | `<repo>/build` |
-| `SERVERS_DIR` | `<repo>/server` |
+| `ROOT_DIR` | the repo root |
 | `installation_dirs(config)` | Returns a dict of absolute `Path`s for `client`, `server` and `authServer`. It reads `config["installation"]`; a missing or empty value falls back to the defaults `client`, `server/mc` and `server/auth-server`. It expands `~` and environment variables. A relative path is resolved against the repo root. Only `["authServer"]` is used here. |
+| `servers_dir(dirs)` | `dirs["authServer"].parent`: the folder next to `<authServer>` that holds `server-config.yaml`, `start-servers.ps1` and `stop-servers.ps1` |
 | `windows_relative(target, base)` | Returns `os.path.relpath(target, base)` with `/` replaced by `\`. If no relative path exists (different drives, `ValueError`), it returns `str(target.resolve())`. |
 
 **External tools:**
@@ -128,7 +130,7 @@ Other rules:
 | `<authServer>/nginx/nginx.exe` | runs `-v` to get the installed version, if the file exists |
 | `build/nginx-<version>.zip` | reused if it is already there; otherwise downloaded |
 | `<authServer>/nginx/conf/nginx.conf` | the current listen host, read before nginx is installed or updated |
-| `server/server-config.yaml` | checked for a top-level `ica` key; its values are never read |
+| `<authServer>/../server-config.yaml` | checked for a top-level `ica` key; its values are never read |
 
 ### 4.3 Environment
 
@@ -150,7 +152,7 @@ Other rules:
 | `<authServer>/www/` | created if it is missing |
 | `<authServer>/stop-auth-server.ps1` | written: UTF-8 **with BOM**, CRLF |
 | `<authServer>/start-auth-server.ps1` | written: UTF-8 **with BOM**, CRLF |
-| `server/server-config.yaml` | the `ica` section is appended (with the header if the file is empty or missing) only if there is no `ica` section; UTF-8, no BOM, platform newlines |
+| `<authServer>/../server-config.yaml` | the `ica` section is appended (with the header if the file is empty or missing) only if there is no `ica` section; UTF-8, no BOM, platform newlines |
 | `server/start-auth-server.ps1`, `server/stop-auth-server.ps1` | deleted if they exist (an old location), unless they are the current script paths |
 
 At run time, the generated start script writes:
@@ -167,7 +169,9 @@ nginx writes `logs/` itself.
 1. **OS check.** If `os.name != "nt"`, log the error from §2 and return 1.
 2. **Load the config.** `yaml.safe_load(CONFIG_PATH)`, or `{}` if the file is empty. A missing
    file raises an uncaught exception.
-3. **Configure the paths** from `installation_dirs(config)["authServer"]` = `AUTH_DIR`:
+3. **Configure the paths** (`configure(config)`) from `dirs = installation_dirs(config)`, with
+   `AUTH_DIR = dirs["authServer"]`:
+   - `SERVER_CONFIG = servers_dir(dirs)/server-config.yaml`, i.e. `AUTH_DIR.parent/server-config.yaml`
    - `NGINX_DIR = AUTH_DIR/nginx`
    - `CERTS_DIR = NGINX_DIR/certs`
    - `SERVER_KEY = CERTS_DIR/server.key`
@@ -176,8 +180,7 @@ nginx writes `logs/` itself.
    - `START_SCRIPT = AUTH_DIR/start-auth-server.ps1`
    - `STOP_SCRIPT = AUTH_DIR/stop-auth-server.ps1`
 
-   The fixed paths are:
-   - `SERVER_CONFIG = <repo>/server/server-config.yaml`
+   The fixed paths are (module constants, `ROOT_DIR / "server" / ...`, whatever `installation` says):
    - `OLD_SCRIPTS = [<repo>/server/start-auth-server.ps1, <repo>/server/stop-auth-server.ps1]`
 4. **Find the latest stable version** (§3). Log `nginx <version>`. Then **read the listen IP**:
    if `NGINX_DIR/conf/nginx.conf` exists, search it with the regex
@@ -257,7 +260,7 @@ nginx writes `logs/` itself.
        found, also log
        `  openssl was not found: install it and re-run before using the script`.
        This is a warning only.
-11. **Ensure the ica section** in `server/server-config.yaml`:
+11. **Ensure the ica section** in `SERVER_CONFIG`:
     1. Read the file (UTF-8), or use `""` if it does not exist.
     2. **Split it into blocks.** Go through the lines, keeping their line endings. A line starts a
        new block if `re.match(r"([^\s#:'\"][^:]*):", line)` matches at the start of the line. That
@@ -277,10 +280,11 @@ nginx writes `logs/` itself.
        The header is:
 
        ```
-       # Settings for start-servers.ps1 (in this folder) and <authServer>/start-auth-server.ps1.
-       # create_servers.py writes subnet (keeping an existing value) and webServer; create_web_server.py
-       # adds the ica section with null values if it is missing. Set the ica paths here: no script
-       # overwrites them, and they are not in src/config.yaml.
+       # Settings for start-servers.ps1 and stop-servers.ps1 (in this folder) and
+       # <authServer>/start-auth-server.ps1. create_servers.py writes subnet and mcServer.path (keeping
+       # existing values) and webServer; create_web_server.py adds the ica section with null values if
+       # it is missing. Set the ica paths here: no script overwrites them, and they are not in
+       # src/config.yaml.
        ```
 
        `ICA_SECTION` is:
@@ -793,7 +797,7 @@ and followed by exit 1):
 
 - The ICA paths are never written into `config.yaml`, the generated scripts, or nginx.conf. The
   Python script never reads them. The start script reads them at run time from the git-ignored
-  `server/server-config.yaml`. Python only appends null placeholders, and only when the section is
+  `server-config.yaml` next to `<authServer>`. Python only appends null placeholders, and only when the section is
   missing.
 - The ICA key password is never on a command line or on disk in plain text. It goes from DPAPI to
   an environment variable used by `-passin env:`, and is removed right after signing.
@@ -843,8 +847,9 @@ path, so it cannot live under a sub-path of the web server.
 **Process ownership:** the scripts only treat, stop or count processes whose `Path` equals this
 folder's `nginx.exe` or `drasl.exe`. Other nginx or Drasl instances on the machine are ignored.
 
-**Relative layout:** the start script locates `server-config.yaml` relative to itself, and every
-other path is relative to `$PSScriptRoot`. The installation folders can therefore move together
+**Relative layout:** the start script locates `server-config.yaml` relative to itself (always
+`..\server-config.yaml`, since that file is in `<authServer>`'s parent folder, unless the drives
+differ), and every other path is relative to `$PSScriptRoot`. The installation folders can therefore move together
 without regenerating the script, unless the drives differ.
 
 **Python never starts nginx or Drasl and never touches `certs/` contents.**
@@ -871,7 +876,7 @@ without regenerating the script, unless the drives differ.
    (default layout).
 6. Neither generated script nor nginx.conf contains any ICA path; `grep` for the configured ICA
    values finds nothing.
-7. With no `server/server-config.yaml`, the run creates it with the header and an `ica` section of
+7. With no `server-config.yaml` in `<authServer>`'s parent folder (default `server/`), the run creates it with the header and an `ica` section of
    three nulls. With an existing file that has `subnet:` and `webServer:` but no `ica`, the run
    appends the section and leaves the rest identical. With an existing `ica` section, the file is
    unchanged and the log says `keeping it`.

@@ -42,6 +42,7 @@ D:\develop\py-envs\mc\python.exe src/create_mc_client.py
   - `CONFIG_PATH`: `<repo>/src/config.yaml`.
   - `ROOT_DIR`: the repo root.
   - `installation_dirs(config) -> dict[str, Path]`. It returns absolute paths for `client`, `server` and `authServer`, taken from `config["installation"]` with the defaults `client`, `server/mc` and `server/auth-server`. `~` and environment variables are expanded, and a relative path is resolved against `ROOT_DIR`. Only `["client"]` and `["authServer"]` are used here.
+  - `servers_dir(dirs) -> Path`: `dirs["authServer"].parent`, the folder next to `<authServer>` that holds `start-servers.ps1` (default `<repo>/server`).
 
 **External tools**
 
@@ -58,8 +59,10 @@ D:\develop\py-envs\mc\python.exe src/create_mc_client.py
 
 `create_servers.py` must have run already (it is not run from there). The script checks two of
 its outputs: `<authServer>/www` (from its `create_web_server.py` step), where the launcher is
-installed, and `server/start-servers.ps1` (written last, so it shows that a run finished).
-`START_SERVERS = SERVERS_DIR / "start-servers.ps1"`, with `SERVERS_DIR` from `installation.py`.
+installed, and `start-servers.ps1` next to `<authServer>` (written last, so it shows that a run
+finished): `start_servers = servers_dir(dirs) / "start-servers.ps1"`, computed in `main()` from the
+loaded `installation` folders (default `server/start-servers.ps1`). There is no module constant
+for it.
 
 ## 4. Inputs
 
@@ -68,7 +71,7 @@ installed, and `server/start-servers.ps1` (written last, so it shows that a run 
 | Key | Type | Required / default | Meaning | Validation |
 |-----|------|--------------------|---------|------------|
 | `installation.client` | string (path) | optional; default `client` | First install folder. | Handled by `installation_dirs` (an empty value means the default; `~` and `$VARS` are expanded; relative to the repo root). |
-| `installation.authServer` | string (path) | optional; default `server/auth-server` | `<authServer>/www/client` is the second install folder. | Same as above. `<authServer>/www` must already be a directory. |
+| `installation.authServer` | string (path) | optional; default `server/auth-server` | `<authServer>/www/client` is the second install folder; its parent folder must hold `start-servers.ps1`. | Same as above. `<authServer>/www` must already be a directory. |
 | `client` | mapping | optional (null or missing is treated as `{}`), but its two keys are required | The launcher settings. | — |
 | `client.repository` | string (git URL) | **required** | The launcher's (HMCL fork's) repository. | Must be truthy, else `client.repository is not set in <CONFIG_PATH>`. |
 | `client.branch` | string | **required** | The branch to build, at its latest commit, e.g. `ts/release`. | Must be truthy, else `client.branch is not set in <CONFIG_PATH>`. `repository` is checked first. |
@@ -132,7 +135,7 @@ Other files in the install folders are never touched.
    - Set `client = config.get("client") or {}`.
    - For `repository`, then `branch`: if the value is falsy, raise `client.<key> is not set in <CONFIG_PATH>`.
    - Return `client` and `installation_dirs(config)`.
-2. **Check that create_servers.py has run.** Set `www = dirs["authServer"] / "www"`. For `www`, then `START_SERVERS`: if the path does not exist, raise `<path> does not exist: run create_servers.py first`. This check comes before any tool lookup or network access.
+2. **Check that create_servers.py has run.** Set `www = dirs["authServer"] / "www"` and `start_servers = servers_dir(dirs) / "start-servers.ps1"`. For `www`, then `start_servers`: if the path does not exist, raise `<path> does not exist: run create_servers.py first`. This check comes before any tool lookup or network access.
 3. **Find git** with `require_tool("git")`.
 4. **Check the JDK** with `find_java_home()`.
    - If `JAVA_HOME` is set and `<JAVA_HOME>/bin/java.exe` (Windows) or `bin/java` (other OS) exists, log `Using the JDK at JAVA_HOME=<JAVA_HOME>`.
@@ -192,7 +195,7 @@ All BuildErrors are logged as `[create_mc_client] ERROR: <message>`, and the exi
 |-----------|---------------------|
 | `client.repository` missing or empty | `client.repository is not set in <CONFIG_PATH>` |
 | `client.branch` missing or empty | `client.branch is not set in <CONFIG_PATH>` |
-| `<authServer>/www` or `server/start-servers.ps1` missing | `<path> does not exist: run create_servers.py first` |
+| `<authServer>/www` or `start-servers.ps1` (in `<authServer>`'s parent) missing | `<path> does not exist: run create_servers.py first` |
 | `git` not on PATH | `git was not found on PATH` |
 | No usable `JAVA_HOME` and no `java` on PATH | `No JDK found: set JAVA_HOME or put java on PATH (the release build uses Java 25)` |
 | `build/mc-ts-client` exists without `.git` | `<BUILD_DIR> exists but is not a git clone; delete it and re-run` |
@@ -225,7 +228,7 @@ All BuildErrors are logged as `[create_mc_client] ERROR: <message>`, and the exi
 
 ## 10. Acceptance checks
 
-1. Running without `<authServer>/www`, or without `server/start-servers.ps1`, fails immediately with `… does not exist: run create_servers.py first` and exit code 1, before any git command.
+1. Running without `<authServer>/www`, or without `start-servers.ps1` in `<authServer>`'s parent folder (default `server/`), fails immediately with `… does not exist: run create_servers.py first` and exit code 1, before any git command.
 2. With the current config (`ts/release`), a run logs `Building ts/release at <hash> <subject>`, then `Building release version X.Y.Z (stable channel)`, where `vX.Y.Z` is the output of `git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" --exclude "v*.*.*.*"` in the clone. It exits 0 with `Done.`.
 3. `client/` and `server/auth-server/www/client/` each contain `HMCL-X.Y.Z.jar`, `HMCL-X.Y.Z.exe`, `HMCL-X.Y.Z.sh` and `.mc-server-builder-client.json`, whose content is `{"files": ["HMCL-X.Y.Z.jar", "HMCL-X.Y.Z.exe", "HMCL-X.Y.Z.sh"]}` with indent 2 and a trailing newline.
 4. After a new upstream release is merged into the branch, a re-run installs the new version and logs `Removed HMCL-<old>.<ext> from <dest>` for each old file. An unrelated file placed in `client/` stays.

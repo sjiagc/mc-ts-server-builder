@@ -18,13 +18,13 @@ Steps:
          without one: keeps the key, certificate and listen IP it has;
        - starts Drasl (<authServer>/drasl), and starts nginx (restarting it if given an IP);
        - checks that both ports answer over TLS 1.3 with that certificate.
-     Deciding whether the IP changed is up to the caller (server/start-servers.ps1).
+     Deciding whether the IP changed is up to the caller (start-servers.ps1, next to <authServer>).
      The webServer settings, Drasl's ListenAddress and the openssl path are written into it; it
      does not read config.yaml. Re-run this script after changing them. The ICA paths are read
-     at run time from server/server-config.yaml.
+     at run time from server-config.yaml, next to <authServer> (in its parent folder).
   5. Write <authServer>/stop-auth-server.ps1, which stops what the start script started, in
      reverse order: nginx (graceful quit, forced after 15s), then Drasl.
-  6. Add an ica section with null values to server/server-config.yaml if it has none; set the
+  6. Add an ica section with null values to server-config.yaml (next to <authServer>) if it has none; set the
      ICA paths there. An existing ica section is kept as it is.
 
 <authServer>/nginx/conf/nginx.conf is generated: change the settings below (or NGINX_CONF) instead.
@@ -50,11 +50,10 @@ from pathlib import Path
 
 import yaml
 
-from installation import BUILD_DIR, CONFIG_PATH, SERVERS_DIR, installation_dirs, windows_relative
+from installation import BUILD_DIR, CONFIG_PATH, ROOT_DIR, installation_dirs, servers_dir, windows_relative
 
-SERVER_CONFIG = SERVERS_DIR / "server-config.yaml"
 # The auth scripts' location before installation.authServer existed; removed when regenerating.
-OLD_SCRIPTS = [SERVERS_DIR / "start-auth-server.ps1", SERVERS_DIR / "stop-auth-server.ps1"]
+OLD_SCRIPTS = [ROOT_DIR / "server" / "start-auth-server.ps1", ROOT_DIR / "server" / "stop-auth-server.ps1"]
 
 # Set from installation.authServer in config.yaml by configure().
 AUTH_DIR = Path()
@@ -65,11 +64,14 @@ SERVER_CERT = Path()
 WWW_DIR = Path()
 START_SCRIPT = Path()
 STOP_SCRIPT = Path()
+SERVER_CONFIG = Path()  # next to AUTH_DIR, in its parent folder
 
 
 def configure(config: dict) -> None:
-    global AUTH_DIR, NGINX_DIR, CERTS_DIR, SERVER_KEY, SERVER_CERT, WWW_DIR, START_SCRIPT, STOP_SCRIPT
-    AUTH_DIR = installation_dirs(config)["authServer"]
+    global AUTH_DIR, NGINX_DIR, CERTS_DIR, SERVER_KEY, SERVER_CERT, WWW_DIR, START_SCRIPT, STOP_SCRIPT, SERVER_CONFIG
+    dirs = installation_dirs(config)
+    AUTH_DIR = dirs["authServer"]
+    SERVER_CONFIG = servers_dir(dirs) / "server-config.yaml"
     NGINX_DIR = AUTH_DIR / "nginx"
     CERTS_DIR = NGINX_DIR / "certs"
     SERVER_KEY = CERTS_DIR / "server.key"
@@ -288,7 +290,7 @@ def current_listen_host(conf: Path) -> str:
     """The host nginx.conf listens on now ("192.168.1.3" or "[::1]"), or DEFAULT_LISTEN_IP.
 
     start-auth-server.ps1 sets it, and start-servers.ps1 passes a new IP only when it changes
-    (server/lastIp), so regenerating nginx.conf must keep it. Read it before install_nginx:
+    (lastIp), so regenerating nginx.conf must keep it. Read it before install_nginx:
     an nginx install or upgrade replaces nginx.conf with the stock one from the zip.
     """
     if conf.exists():
@@ -910,10 +912,11 @@ if ($drasl.Count -eq 0) {
 # --- server-config.yaml ------------------------------------------------------------------
 
 SERVER_CONFIG_HEADER = (
-    "# Settings for start-servers.ps1 (in this folder) and <authServer>/start-auth-server.ps1.\n"
-    "# create_servers.py writes subnet (keeping an existing value) and webServer; create_web_server.py\n"
-    "# adds the ica section with null values if it is missing. Set the ica paths here: no script\n"
-    "# overwrites them, and they are not in src/config.yaml.\n"
+    "# Settings for start-servers.ps1 and stop-servers.ps1 (in this folder) and\n"
+    "# <authServer>/start-auth-server.ps1. create_servers.py writes subnet and mcServer.path (keeping\n"
+    "# existing values) and webServer; create_web_server.py adds the ica section with null values if\n"
+    "# it is missing. Set the ica paths here: no script overwrites them, and they are not in\n"
+    "# src/config.yaml.\n"
 )
 ICA_SECTION = (
     "ica:                         # read by start-auth-server.ps1 when it issues the server certificate\n"
@@ -947,7 +950,7 @@ def split_server_config(text: str) -> list[tuple[str | None, str]]:
 
 
 def ensure_ica_section() -> None:
-    """Add the ica section, with null values, to server/server-config.yaml if it has none."""
+    """Add the ica section, with null values, to server-config.yaml if it has none."""
     text = SERVER_CONFIG.read_text(encoding="utf-8") if SERVER_CONFIG.exists() else ""
     if any(key == "ica" for key, _ in split_server_config(text)):
         log(f"{SERVER_CONFIG} has an ica section; keeping it")

@@ -118,7 +118,15 @@ In `src/config.yaml`, check at least:
 - **`auth_server.config.DefaultAdmins`:** the user names that are Drasl admins.
 - **`mods`:** see section 7.
 
-In `server/server-config.yaml`, after the first build, check `subnet`.
+In `server/server-config.yaml`, after the first build, check:
+- **`subnet`:** the network to find this machine's IP in.
+- **`mcServer.path`:** the Minecraft server's folder, relative to `server/` (default `mc`). The
+  start and stop scripts find the server through it. The build writes it only when it is missing,
+  so you can point it at another folder; a later build doesn't change it back.
+
+`server-config.yaml`, `start-servers.ps1`, `stop-servers.ps1` and `lastIp` are in the folder that
+holds the auth server folder (`installation.authServer`, default `server/auth-server`): `server/`,
+unless you changed that setting.
 
 ## 4. Building
 
@@ -306,6 +314,7 @@ The launcher calls itself "unofficial". That's expected: it is a custom build.
 |---|---|
 | A build step stops with `ERROR: ...` | The message says what to fix. For example: a tool is not on PATH; a mod needs another mod; `create_servers.py` hasn't run yet |
 | `... is not set in server-config.yaml; set the ICA paths there` | Set the `ica` paths (section 3.3) |
+| `mcServer.path is not set in ...`, or `... does not exist; check mcServer.path in ...` | Set `mcServer.path` in `server-config.yaml` to the Minecraft server's folder (section 3.6), or delete the line and run `create_servers.py` to get the default back |
 | `Could not decrypt ... with DPAPI` | Create the password file again, as the user who runs the start script |
 | `openssl verify failed ... permitted subtree violation` | The ICA's Name Constraints don't allow this IP: check `subnet` and the ICA |
 | The start script says a port doesn't answer | Look in `server\auth-server\nginx\logs\error.log` and `server\auth-server\drasl\logs\`. Check that nothing else uses 20085 or 20095 |

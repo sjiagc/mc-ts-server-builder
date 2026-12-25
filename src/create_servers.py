@@ -5,16 +5,23 @@ Steps:
   1. Run create_mc_server.py, create_auth_server.py, create_web_server.py and setup_mods.py,
      in that order, stopping at the first that fails. They install into the folders in the
      installation section of src/config.yaml (create_mc_server.py also downloads authlib-injector).
-  2. Write subnet and webServer into server/server-config.yaml, for start-servers.ps1:
+  2. Write subnet, webServer and mcServer into server-config.yaml, for start-servers.ps1 and
+     stop-servers.ps1:
        subnet             the subnet to find this machine's IP in (default 192.168.1.0/24;
                           an existing value is kept when this script re-runs)
        webServer.authPort copied from src/config.yaml
+       mcServer.path      the Minecraft server's folder (default installation.server, relative to
+                          this folder; an existing value is kept when this script re-runs)
      Other sections, such as ica (added by create_web_server.py), are copied unchanged.
-  3. Write server/start-servers.ps1, which starts the auth server and then the Minecraft server
-     (see its help). The paths to installation.server and installation.authServer are written
-     into it, relative to server/: re-run this script after changing them.
-  4. Write server/stop-servers.ps1, which stops them in reverse order: the Minecraft server (over
-     RCON, so it saves first), then the auth server through stop-auth-server.ps1.
+  3. Write start-servers.ps1, which starts the auth server and then the Minecraft server (see its
+     help). The path to installation.authServer is written into it, relative to the script's
+     folder: re-run this script after changing it. The Minecraft server is found at run time
+     through mcServer.path.
+  4. Write stop-servers.ps1, which stops them in reverse order: the Minecraft server (over RCON,
+     so it saves first), then the auth server through stop-auth-server.ps1.
+
+start-servers.ps1, stop-servers.ps1, server-config.yaml and lastIp (written by start-servers.ps1)
+are next to installation.authServer, in its parent folder (default server/).
 
 Usage:
   D:\\develop\\py-envs\\mc\\python.exe src/create_servers.py
@@ -30,13 +37,16 @@ from pathlib import Path
 import yaml
 
 from create_web_server import SERVER_CONFIG_HEADER, load_config, split_server_config, web_server_settings
-from installation import ROOT_DIR, SERVERS_DIR, SRC_DIR, installation_dirs, windows_relative
+from installation import ROOT_DIR, SRC_DIR, installation_dirs, servers_dir, windows_relative
 
-SERVER_DIR = SERVERS_DIR  # start-servers.ps1, stop-servers.ps1, server-config.yaml, lastIp
-SERVER_CONFIG = SERVER_DIR / "server-config.yaml"
-START_SCRIPT = SERVER_DIR / "start-servers.ps1"
-OLD_START_SCRIPT = SERVER_DIR / "start-server.ps1"  # the name before start-servers.ps1
-STOP_SCRIPT = SERVER_DIR / "stop-servers.ps1"
+# Set from the installation section of config.yaml by configure().
+MC_DIR = Path()       # installation.server: the default for mcServer.path
+AUTH_DIR = Path()     # installation.authServer
+SERVER_DIR = Path()   # its parent: start-servers.ps1, stop-servers.ps1, server-config.yaml, lastIp
+SERVER_CONFIG = Path()
+START_SCRIPT = Path()
+OLD_START_SCRIPT = Path()  # the name before start-servers.ps1
+STOP_SCRIPT = Path()
 
 STEPS = [
     "create_mc_server.py", "create_auth_server.py", "create_web_server.py", "setup_mods.py",
@@ -50,6 +60,16 @@ class BuildError(Exception):
 
 def log(message: str) -> None:
     print(f"[create_servers] {message}", flush=True)
+
+
+def configure(config: dict) -> None:
+    global MC_DIR, AUTH_DIR, SERVER_DIR, SERVER_CONFIG, START_SCRIPT, OLD_START_SCRIPT, STOP_SCRIPT
+    dirs = installation_dirs(config)
+    MC_DIR, AUTH_DIR, SERVER_DIR = dirs["server"], dirs["authServer"], servers_dir(dirs)
+    SERVER_CONFIG = SERVER_DIR / "server-config.yaml"
+    START_SCRIPT = SERVER_DIR / "start-servers.ps1"
+    OLD_START_SCRIPT = SERVER_DIR / "start-server.ps1"
+    STOP_SCRIPT = SERVER_DIR / "stop-servers.ps1"
 
 
 # --- 1. the other scripts -------------------------------------------------------------
@@ -67,12 +87,14 @@ def run_steps() -> None:
 
 
 def write_server_config() -> None:
-    """Write subnet and webServer into server-config.yaml; every other section is copied unchanged."""
+    """Write subnet, webServer and mcServer into server-config.yaml; every other section is copied unchanged."""
     text = SERVER_CONFIG.read_text(encoding="utf-8") if SERVER_CONFIG.exists() else ""
-    subnet = DEFAULT_SUBNET
-    if text.strip():
-        existing = yaml.safe_load(text) or {}
-        subnet = str(existing.get("subnet") or DEFAULT_SUBNET)
+    existing = (yaml.safe_load(text) or {}) if text.strip() else {}
+    subnet = str(existing.get("subnet") or DEFAULT_SUBNET)
+    mc_server = existing.get("mcServer")
+    kept_path = mc_server.get("path") if isinstance(mc_server, dict) else None
+    mc_path = str(kept_path) if kept_path else windows_relative(MC_DIR, SERVER_DIR)
+    quoted_path = "'" + mc_path.replace("'", "''") + "'"  # YAML single quotes: backslashes stay as they are
     try:
         network = ipaddress.ip_network(subnet, strict=False)
     except ValueError as error:
@@ -80,115 +102,36 @@ def write_server_config() -> None:
 
     auth_port = web_server_settings(load_config())["authPort"]
     # Sections this script does not own (such as ica) are kept exactly as they are.
-    others = "".join(block for key, block in split_server_config(text) if key not in (None, "subnet", "webServer"))
+    others = "".join(
+        block for key, block in split_server_config(text) if key not in (None, "subnet", "webServer", "mcServer")
+    )
     # Kept simple: the PowerShell scripts read it without a YAML library.
     SERVER_CONFIG.write_text(
         SERVER_CONFIG_HEADER
         + f"subnet: {network}              # this machine's IP is looked up in this subnet\n"
         + "webServer:\n"
         + f"  authPort: {auth_port}             # authlib-injector uses https://<IP>:<authPort>/authlib-injector\n"
+        + "mcServer:\n"
+        + f"  path: {quoted_path}  # the Minecraft server's folder; relative paths are relative to this folder\n"
         + others,
         encoding="utf-8",
     )
-    log(f"Wrote subnet ({network}) and webServer.authPort ({auth_port}) to {SERVER_CONFIG}")
+    kept = " (kept)" if kept_path else ""
+    log(f"Wrote subnet ({network}), webServer.authPort ({auth_port}) and mcServer.path ({mc_path}{kept}) to {SERVER_CONFIG}")
 
 
 # --- 3. start-servers.ps1 ----------------------------------------------------------------------
 
 
 def _fill(template: str) -> str:
-    """Write the installation folders, relative to server/, into a script template."""
-    dirs = installation_dirs(load_config())
-    for name, path in (("MC_DIR", dirs["server"]), ("AUTH_DIR", dirs["authServer"])):
-        # Values go into single-quoted PowerShell strings: double any quote.
-        template = template.replace(f"@@{name}@@", windows_relative(path, SERVER_DIR).replace("'", "''"))
-    return template
+    """Write installation.authServer, relative to the script's folder, and the shared functions into a template."""
+    # The value goes into a single-quoted PowerShell string: double any quote.
+    template = template.replace("@@AUTH_DIR@@", windows_relative(AUTH_DIR, SERVER_DIR).replace("'", "''"))
+    return template.replace("@@SERVER_CONFIG_FUNCTIONS@@", SERVER_CONFIG_FUNCTIONS.strip("\n"))
 
 
-def write_start_script() -> None:
-    # BOM: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
-    START_SCRIPT.write_text(_fill(START_SCRIPT_TEMPLATE), encoding="utf-8-sig", newline="\r\n")
-    log(f"Wrote {START_SCRIPT}")
-    if OLD_START_SCRIPT.exists():
-        OLD_START_SCRIPT.unlink()
-        log(f"Removed {OLD_START_SCRIPT} (renamed to {START_SCRIPT.name})")
-
-
-START_SCRIPT_TEMPLATE = r'''# Generated by src/create_servers.py. Changes here are overwritten.
-<#
-.SYNOPSIS
-Starts the auth server (Drasl behind nginx), then the Minecraft server, on this machine's IP.
-
-.DESCRIPTION
-Reads subnet and webServer.authPort from server-config.yaml, next to this script.
-
-1. Finds this machine's IP address in the subnet.
-2. Compares it with the IP in lastIp, saved by the last successful start.
-3. If the IP changed (or there is no lastIp yet): sets server-ip in mc\server.properties.
-4. Sets Drasl's BaseURL (https://<IP>:<authPort>) and Domain (<IP>) in <authServer>\drasl\config.toml,
-   the address Drasl gives authlib-injector and clients. If that changed, a running Drasl is
-   stopped so it restarts with it. This runs every time, since create_auth_server.py writes the
-   config.yaml values back.
-   Then starts the auth server: start-auth-server.ps1 with the IP if it changed (it then issues a
-   new certificate and listens on the new IP), without it otherwise. Once that succeeds, saves the
-   IP in lastIp.
-5. Writes the authlib-injector option into mc\user_jvm_args.txt, between
-   "# BEGIN mc-server-builder" and "# END mc-server-builder".
-6. Starts the Minecraft server with mc\run.bat, in this window, until the server stops.
-
-Java must trust the CA that signed the auth server's certificate (your root CA or the ICA), for
-example by importing it into the JDK's cacerts; this script does not set up any trust.
-
-The auth server is started before the Minecraft server because run.bat runs in the foreground,
-and authlib-injector fetches https://<IP>:<authPort>/authlib-injector when the server starts.
-run.bat passes its own arguments to Minecraft, not to Java, so -javaagent goes into
-user_jvm_args.txt, which run.bat gives to Java.
-
-.EXAMPLE
-powershell -ExecutionPolicy Bypass -File server\start-servers.ps1
-#>
-[CmdletBinding()]
-param()
-
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-
-$ServerDir = $PSScriptRoot
-$ServerConfig = Join-Path $ServerDir 'server-config.yaml'
-$LastIpFile = Join-Path $ServerDir 'lastIp'
-# installation.server and installation.authServer, written in by create_servers.py.
-$McDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@MC_DIR@@'))
-$AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
-$StartAuthScript = Join-Path $AuthDir 'start-auth-server.ps1'
-$ServerProperties = Join-Path $McDir 'server.properties'
-$UserJvmArgs = Join-Path $McDir 'user_jvm_args.txt'
-$RunBat = Join-Path $McDir 'run.bat'
-$AuthlibInjector = Join-Path $McDir 'authlib-injector.jar'  # downloaded by create_mc_server.py
-$DraslConfig = Join-Path $AuthDir 'drasl\config.toml'
-$DraslExe = Join-Path $AuthDir 'drasl\drasl.exe'
-
-function Write-Step([string]$Message) { Write-Host "[start-servers] $Message" }
-
-function Stop-WithError([string]$Message) {
-    Write-Host "[start-servers] ERROR: $Message" -ForegroundColor Red
-    exit 1
-}
-
-function Invoke-Native {
-    # Runs a native command and returns its output. Native stderr would turn into
-    # terminating errors under ErrorActionPreference=Stop, so it is merged in instead.
-    param([string]$What, [string]$Exe, [string[]]$Arguments)
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $output = & $Exe @Arguments 2>&1 | ForEach-Object { "$_" }
-    } finally {
-        $ErrorActionPreference = $previous
-    }
-    if ($LASTEXITCODE -ne 0) { Stop-WithError "$What failed:`n$($output -join "`n")" }
-    return $output
-}
-
+# Read server-config.yaml and find the Minecraft server; used by both scripts.
+SERVER_CONFIG_FUNCTIONS = r'''
 function Read-ServerConfig([string]$Path) {
     # Reads the simple two-level YAML that create_servers.py writes ("key: value" and one level of
     # nesting) into a hashtable with keys like 'subnet', 'webServer.authPort' and 'ica.key'.
@@ -218,6 +161,100 @@ function Read-ServerConfig([string]$Path) {
     }
     return $values
 }
+
+function Get-McDir($Config) {
+    # mcServer.path from server-config.yaml, as a full path; a relative path is relative to this
+    # script's folder.
+    $path = if ($Config.ContainsKey('mcServer.path')) { $Config['mcServer.path'] } else { '' }
+    if (-not $path) { Stop-WithError "mcServer.path is not set in $ServerConfig" }
+    if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $ServerDir $path }
+    return [System.IO.Path]::GetFullPath($path)
+}
+'''
+
+
+def write_start_script() -> None:
+    # BOM: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
+    START_SCRIPT.write_text(_fill(START_SCRIPT_TEMPLATE), encoding="utf-8-sig", newline="\r\n")
+    log(f"Wrote {START_SCRIPT}")
+    if OLD_START_SCRIPT.exists():
+        OLD_START_SCRIPT.unlink()
+        log(f"Removed {OLD_START_SCRIPT} (renamed to {START_SCRIPT.name})")
+
+
+START_SCRIPT_TEMPLATE = r'''# Generated by src/create_servers.py. Changes here are overwritten.
+<#
+.SYNOPSIS
+Starts the auth server (Drasl behind nginx), then the Minecraft server, on this machine's IP.
+
+.DESCRIPTION
+Reads subnet, webServer.authPort and mcServer.path (the Minecraft server's folder) from
+server-config.yaml, next to this script.
+
+1. Finds this machine's IP address in the subnet.
+2. Compares it with the IP in lastIp, saved by the last successful start.
+3. If the IP changed (or there is no lastIp yet): sets server-ip in <mcServer.path>\server.properties.
+4. Sets Drasl's BaseURL (https://<IP>:<authPort>) and Domain (<IP>) in <authServer>\drasl\config.toml,
+   the address Drasl gives authlib-injector and clients. If that changed, a running Drasl is
+   stopped so it restarts with it. This runs every time, since create_auth_server.py writes the
+   config.yaml values back.
+   Then starts the auth server: start-auth-server.ps1 with the IP if it changed (it then issues a
+   new certificate and listens on the new IP), without it otherwise. Once that succeeds, saves the
+   IP in lastIp.
+5. Writes the authlib-injector option into <mcServer.path>\user_jvm_args.txt, between
+   "# BEGIN mc-server-builder" and "# END mc-server-builder".
+6. Starts the Minecraft server with <mcServer.path>\run.bat, in this window, until the server stops.
+
+Java must trust the CA that signed the auth server's certificate (your root CA or the ICA), for
+example by importing it into the JDK's cacerts; this script does not set up any trust.
+
+The auth server is started before the Minecraft server because run.bat runs in the foreground,
+and authlib-injector fetches https://<IP>:<authPort>/authlib-injector when the server starts.
+run.bat passes its own arguments to Minecraft, not to Java, so -javaagent goes into
+user_jvm_args.txt, which run.bat gives to Java.
+
+.EXAMPLE
+powershell -ExecutionPolicy Bypass -File server\start-servers.ps1
+#>
+[CmdletBinding()]
+param()
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$ServerDir = $PSScriptRoot
+$ServerConfig = Join-Path $ServerDir 'server-config.yaml'
+$LastIpFile = Join-Path $ServerDir 'lastIp'
+# installation.authServer, written in by create_servers.py. The Minecraft server's folder is
+# mcServer.path in server-config.yaml: $McDir and the files in it are set after reading it.
+$AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
+$StartAuthScript = Join-Path $AuthDir 'start-auth-server.ps1'
+$DraslConfig = Join-Path $AuthDir 'drasl\config.toml'
+$DraslExe = Join-Path $AuthDir 'drasl\drasl.exe'
+
+function Write-Step([string]$Message) { Write-Host "[start-servers] $Message" }
+
+function Stop-WithError([string]$Message) {
+    Write-Host "[start-servers] ERROR: $Message" -ForegroundColor Red
+    exit 1
+}
+
+function Invoke-Native {
+    # Runs a native command and returns its output. Native stderr would turn into
+    # terminating errors under ErrorActionPreference=Stop, so it is merged in instead.
+    param([string]$What, [string]$Exe, [string[]]$Arguments)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $Exe @Arguments 2>&1 | ForEach-Object { "$_" }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($LASTEXITCODE -ne 0) { Stop-WithError "$What failed:`n$($output -join "`n")" }
+    return $output
+}
+
+@@SERVER_CONFIG_FUNCTIONS@@
 
 function Get-SubnetIp([string]$Subnet) {
     # The IP addresses of this machine that are in $Subnet (CIDR, IPv4 or IPv6).
@@ -306,13 +343,24 @@ function Set-DraslAddress([string]$BaseUrl, [string]$Domain) {
 
 # --- settings and IP ------------------------------------------------------------------------
 
-foreach ($required in $ServerConfig, $StartAuthScript, $ServerProperties, $RunBat, $AuthlibInjector, $DraslConfig) {
+foreach ($required in $ServerConfig, $StartAuthScript, $DraslConfig) {
     if (-not (Test-Path -LiteralPath $required)) { Stop-WithError "$required does not exist; run src/create_servers.py" }
 }
 $config = Read-ServerConfig $ServerConfig
 foreach ($key in 'subnet', 'webServer.authPort') {
     if (-not $config.ContainsKey($key) -or -not $config[$key]) { Stop-WithError "$key is not set in $ServerConfig" }
 }
+$McDir = Get-McDir $config
+$ServerProperties = Join-Path $McDir 'server.properties'
+$UserJvmArgs = Join-Path $McDir 'user_jvm_args.txt'
+$RunBat = Join-Path $McDir 'run.bat'
+$AuthlibInjector = Join-Path $McDir 'authlib-injector.jar'  # downloaded by create_mc_server.py
+foreach ($required in $ServerProperties, $RunBat, $AuthlibInjector) {
+    if (-not (Test-Path -LiteralPath $required)) {
+        Stop-WithError "$required does not exist; check mcServer.path in $ServerConfig, or run src/create_servers.py"
+    }
+}
+Write-Step "Minecraft server: $McDir (mcServer.path)"
 $subnet = $config['subnet']
 $authPort = [int]$config['webServer.authPort']
 
@@ -397,9 +445,10 @@ STOP_SCRIPT_TEMPLATE = r'''# Generated by src/create_servers.py. Changes here ar
 Stops what start-servers.ps1 started, in reverse order: the Minecraft server, then the auth server.
 
 .DESCRIPTION
-1. Stops the Minecraft server started from mc\run.bat: sends "stop" over RCON, so it saves the
-   world first, and waits up to 60 seconds for it to exit. RCON settings (enable-rcon, rcon.port,
-   rcon.password, server-ip) are read from mc\server.properties. If RCON is off or does not
+1. Stops the Minecraft server started from <mcServer.path>\run.bat (mcServer.path is read from
+   server-config.yaml, next to this script): sends "stop" over RCON, so it saves the world first,
+   and waits up to 60 seconds for it to exit. RCON settings (enable-rcon, rcon.port,
+   rcon.password, server-ip) are read from <mcServer.path>\server.properties. If RCON is off or does not
    answer, or the server does not exit in time, it is stopped forcefully, which loses changes
    since its last autosave.
 2. Runs stop-auth-server.ps1, which stops nginx, then Drasl.
@@ -415,10 +464,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $ServerDir = $PSScriptRoot
-# installation.server and installation.authServer, written in by create_servers.py.
-$McDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@MC_DIR@@'))
+$ServerConfig = Join-Path $ServerDir 'server-config.yaml'
+# installation.authServer, written in by create_servers.py. The Minecraft server's folder is
+# mcServer.path in server-config.yaml: $McDir is set after reading it.
 $AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
-$ServerProperties = Join-Path $McDir 'server.properties'
 $StopAuthScript = Join-Path $AuthDir 'stop-auth-server.ps1'
 $StopTimeoutSeconds = 60
 
@@ -428,6 +477,8 @@ function Stop-WithError([string]$Message) {
     Write-Host "[stop-servers] ERROR: $Message" -ForegroundColor Red
     exit 1
 }
+
+@@SERVER_CONFIG_FUNCTIONS@@
 
 function Get-MinecraftServerProcess {
     # The java that run.bat starts: java @user_jvm_args.txt @libraries/net/neoforged/neoforge/...
@@ -543,6 +594,12 @@ function Stop-MinecraftServer {
     Write-Step 'Stopped the Minecraft server'
 }
 
+# --- settings -----------------------------------------------------------------------------------------
+
+if (-not (Test-Path -LiteralPath $ServerConfig)) { Stop-WithError "$ServerConfig does not exist; run src/create_servers.py" }
+$McDir = Get-McDir (Read-ServerConfig $ServerConfig)
+$ServerProperties = Join-Path $McDir 'server.properties'
+
 # --- 1. Minecraft server (started last, so stopped first) ---------------------------------------
 
 Stop-MinecraftServer
@@ -562,6 +619,7 @@ Write-Step 'Stopped the Minecraft server and the auth server'
 
 def main() -> int:
     try:
+        configure(load_config())
         run_steps()
         log("=== create_servers.py")
         write_server_config()

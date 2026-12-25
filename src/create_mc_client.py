@@ -3,8 +3,8 @@
 <client> and <authServer> are installation.client and installation.authServer in config.yaml
 (defaults client and server/auth-server).
 
-Run create_servers.py first: it creates <authServer>/www and server/start-servers.ps1, and this
-script stops without building if either is missing.
+Run create_servers.py first: it creates <authServer>/www and start-servers.ps1 (next to
+<authServer>), and this script stops without building if either is missing.
 
 Steps:
   1. Clone client.repository at client.branch into build/mc-ts-client (or update an existing
@@ -41,10 +41,9 @@ from pathlib import Path
 import yaml
 
 from installation import BUILD_DIR as BUILD_ROOT
-from installation import CONFIG_PATH, ROOT_DIR, SERVERS_DIR, installation_dirs
+from installation import CONFIG_PATH, ROOT_DIR, installation_dirs, servers_dir
 
 BUILD_DIR = BUILD_ROOT / "mc-ts-client"
-START_SERVERS = SERVERS_DIR / "start-servers.ps1"  # written last by create_servers.py
 ARTIFACTS_DIR = BUILD_DIR / "HMCL" / "build" / "libs"
 GRADLEW = "gradlew.bat" if os.name == "nt" else "gradlew"
 EXTENSIONS = [".jar", ".exe", ".sh"]
@@ -208,7 +207,8 @@ def main() -> int:
     try:
         client, dirs = load_config()
         www = dirs["authServer"] / "www"
-        for needed in www, START_SERVERS:
+        start_servers = servers_dir(dirs) / "start-servers.ps1"  # written last by create_servers.py
+        for needed in www, start_servers:
             if not needed.exists():
                 raise BuildError(f"{needed} does not exist: run create_servers.py first")
         git = require_tool("git")

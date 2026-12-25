@@ -3,8 +3,9 @@
 
 installation:              # where things are installed; relative paths are relative to the repo root
   client: client           # the Minecraft client
-  server: server/mc        # the Minecraft server (create_mc_server.py)
-  authServer: server/auth-server   # drasl/, nginx/, www/, start-auth-server.ps1, stop-auth-server.ps1
+  server: server/mc        # the Minecraft server (create_mc_server.py); the first mcServer.path in server-config.yaml
+  authServer: server/auth-server   # drasl/, nginx/, www/, start-auth-server.ps1, stop-auth-server.ps1;
+                                   # its parent folder gets start-servers.ps1, stop-servers.ps1, server-config.yaml
 
 minecraft:
   version: "26.3"          # must be a released server version
