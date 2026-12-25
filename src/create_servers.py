@@ -446,7 +446,8 @@ Stops what start-servers.ps1 started, in reverse order: the Minecraft server, th
 
 .DESCRIPTION
 1. Stops the Minecraft server started from <mcServer.path>\run.bat (mcServer.path is read from
-   server-config.yaml, next to this script): sends "stop" over RCON, so it saves the world first,
+   server-config.yaml, next to this script; <mcServer.path>\server.properties must exist). Only a
+   NeoForge server whose working directory is mcServer.path is stopped: sends "stop" over RCON, so it saves the world first,
    and waits up to 60 seconds for it to exit. RCON settings (enable-rcon, rcon.port,
    rcon.password, server-ip) are read from <mcServer.path>\server.properties. If RCON is off or does not
    answer, or the server does not exit in time, it is stopped forcefully, which loses changes
@@ -480,12 +481,76 @@ function Stop-WithError([string]$Message) {
 
 @@SERVER_CONFIG_FUNCTIONS@@
 
+# Reads another process's working directory (from its PEB), which Win32_Process does not give.
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class McServerBuilderProcessDir {
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessBasicInformation {
+        public IntPtr ExitStatus, PebBaseAddress, AffinityMask, BasePriority, UniqueProcessId, InheritedFromUniqueProcessId;
+    }
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr process, int infoClass, ref ProcessBasicInformation info, int size, out int returned);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool IsWow64Process(IntPtr process, out bool wow64);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+
+    static byte[] Read(IntPtr process, long address, int size) {
+        byte[] buffer = new byte[size];
+        IntPtr read;
+        if (!ReadProcessMemory(process, new IntPtr(address), buffer, new IntPtr(size), out read) || read.ToInt64() != size) return null;
+        return buffer;
+    }
+
+    // The working directory of a 64-bit process, or null if it cannot be read.
+    public static string Get(int pid) {
+        if (IntPtr.Size != 8) return null;
+        IntPtr process = OpenProcess(0x0400 | 0x0010, false, pid);  // PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
+        if (process == IntPtr.Zero) return null;
+        try {
+            bool wow64;
+            if (!IsWow64Process(process, out wow64) || wow64) return null;
+            ProcessBasicInformation info = new ProcessBasicInformation();
+            int returned;
+            if (NtQueryInformationProcess(process, 0, ref info, Marshal.SizeOf(info), out returned) != 0) return null;
+            byte[] parameters = Read(process, info.PebBaseAddress.ToInt64() + 0x20, 8);  // PEB.ProcessParameters
+            if (parameters == null) return null;
+            // RTL_USER_PROCESS_PARAMETERS.CurrentDirectory.DosPath: a UNICODE_STRING at 0x38.
+            byte[] text = Read(process, BitConverter.ToInt64(parameters, 0) + 0x38, 16);
+            if (text == null) return null;
+            byte[] chars = Read(process, BitConverter.ToInt64(text, 8), BitConverter.ToUInt16(text, 0));
+            return chars == null ? null : Encoding.Unicode.GetString(chars);
+        } finally {
+            CloseHandle(process);
+        }
+    }
+}
+"@
+
 function Get-MinecraftServerProcess {
-    # The java that run.bat starts: java @user_jvm_args.txt @libraries/net/neoforged/neoforge/...
+    # The java that run.bat starts in $McDir: java @user_jvm_args.txt @libraries/net/neoforged/neoforge/...
+    # Its command line has only relative paths, so the working directory tells which server it is.
+    # A process whose working directory cannot be read is left alone.
     # The comma keeps an empty or one-item result an array when it is returned.
+    $want = $McDir.TrimEnd('\')
     return ,@(Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object {
         $_.CommandLine -and $_.CommandLine -like '*@user_jvm_args.txt*' -and
         $_.CommandLine -like '*libraries/net/neoforged/neoforge/*'
+    } | Where-Object {
+        $dir = [McServerBuilderProcessDir]::Get([int]$_.ProcessId)
+        if ($null -eq $dir) {
+            Write-Step "Cannot read the working directory of NeoForge server PID $($_.ProcessId); leaving it alone"
+            return $false
+        }
+        return $dir.TrimEnd('\') -eq $want  # -eq ignores case, as Windows paths do
     })
 }
 
@@ -586,7 +651,7 @@ function Stop-MinecraftServer {
 
     if (-not $stopped) {
         Write-Host '[stop-servers] Stopping the Minecraft server forcefully: changes since its last autosave are lost' -ForegroundColor Yellow
-        foreach ($server in Get-MinecraftServerProcess) {
+        foreach ($server in $servers) {
             Stop-Process -Id $server.ProcessId -Force -ErrorAction SilentlyContinue
         }
         if (-not (Wait-ForExit $servers 15)) { Stop-WithError 'The Minecraft server is still running' }
@@ -599,6 +664,10 @@ function Stop-MinecraftServer {
 if (-not (Test-Path -LiteralPath $ServerConfig)) { Stop-WithError "$ServerConfig does not exist; run src/create_servers.py" }
 $McDir = Get-McDir (Read-ServerConfig $ServerConfig)
 $ServerProperties = Join-Path $McDir 'server.properties'
+# Without it there is no RCON to stop the server cleanly, and mcServer.path is likely wrong.
+if (-not (Test-Path -LiteralPath $ServerProperties)) {
+    Stop-WithError "$ServerProperties does not exist; check mcServer.path in $ServerConfig, or run src/create_servers.py"
+}
 
 # --- 1. Minecraft server (started last, so stopped first) ---------------------------------------
 

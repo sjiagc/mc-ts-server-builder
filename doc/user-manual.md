@@ -185,6 +185,10 @@ Run it from another window:
 powershell -ExecutionPolicy Bypass -File server\stop-servers.ps1
 ```
 
+It stops only the Minecraft server running from `mcServer.path`. Other Minecraft servers on this
+machine keep running. If RCON is off or doesn't answer, it stops the server forcefully, which
+loses changes since the last autosave.
+
 You can also start or stop only the auth server, with
 `server\auth-server\start-auth-server.ps1 [IP]` and `server\auth-server\stop-auth-server.ps1`.
 

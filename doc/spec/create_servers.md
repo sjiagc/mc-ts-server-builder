@@ -462,11 +462,30 @@ Paths and constants: `$ServerConfig = $ServerDir\server-config.yaml`,
 `$StopAuthScript = $AuthDir\stop-auth-server.ps1`, `$StopTimeoutSeconds = 60`;
 `$McDir` and `$ServerProperties = $McDir\server.properties` are set in the settings step below.
 
+**Reading a process's working directory** (`[McServerBuilderProcessDir]::Get(pid)`, a C# class
+compiled with `Add-Type` when the script runs, before the functions that use it). `Win32_Process`
+has no working directory, and the server's command line holds only relative paths, so it is read
+from the process's PEB. It returns `null` whenever any step fails:
+1. Only in a 64-bit PowerShell (`IntPtr.Size == 8`).
+2. `OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ = 0x0410, false, pid)`. Then reject a
+   WOW64 (32-bit) process (`IsWow64Process`). The handle is closed in `finally`.
+3. `NtQueryInformationProcess(handle, 0 /* ProcessBasicInformation */, ...)` must return 0. The
+   structure is six pointer-size fields: ExitStatus, PebBaseAddress, AffinityMask, BasePriority,
+   UniqueProcessId, InheritedFromUniqueProcessId.
+4. With `ReadProcessMemory` (each read must return the full size): 8 bytes at
+   `PebBaseAddress + 0x20` (`ProcessParameters`); 16 bytes at `ProcessParameters + 0x38`
+   (`CurrentDirectory.DosPath`, a `UNICODE_STRING`: `UInt16` length in bytes at 0, buffer pointer
+   at 8); then `length` bytes at the buffer, decoded as UTF-16LE. The result usually ends in `\`.
+
 **Finding the Minecraft server process** (`Get-MinecraftServerProcess`):
 `Get-CimInstance Win32_Process -Filter "Name='java.exe'"`, keeping processes whose `CommandLine` is
 non-empty and contains both `@user_jvm_args.txt` and `libraries/net/neoforged/neoforge/` (the java
-that NeoForge's `run.bat` starts). Returned as an array (`return ,@(...)`). Not restricted to
-`$McDir`: any NeoForge server started the same way on this machine matches.
+that NeoForge's `run.bat` starts), and whose working directory is `$McDir`: the directory from
+`[McServerBuilderProcessDir]::Get`, with trailing `\` trimmed, compared with `-eq`
+(case-insensitive) to `$McDir` with trailing `\` trimmed. If the directory cannot be read (`null`),
+log `Cannot read the working directory of NeoForge server PID <pid>; leaving it alone` and skip
+the process. Returned as an array (`return ,@(...)`). A NeoForge server running from another
+folder is never stopped.
 
 **Reading `server.properties`** (`Read-Properties`): empty hashtable if the file is missing;
 otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[key] = value.Trim()`
@@ -479,8 +498,10 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
 2. `$McDir = Get-McDir (Read-ServerConfig $ServerConfig)` (§7): exits 1 with
    `mcServer.path is not set in <ServerConfig>` if it is missing or empty, again before anything
    is stopped. Only `mcServer.path` is required; `subnet` and the other keys are not checked.
-3. `$ServerProperties = Join-Path $McDir 'server.properties'`. Whether `$McDir` or the file exists
-   is not checked: a missing file reads as an empty hashtable, so RCON counts as not configured.
+3. `$ServerProperties = Join-Path $McDir 'server.properties'`. If it does not exist:
+   `Stop-WithError "<ServerProperties> does not exist; check mcServer.path in <ServerConfig>, or run src/create_servers.py"`.
+   Nothing is stopped: without it there is no RCON to stop the server cleanly, and `mcServer.path`
+   is likely wrong.
 
 **Step 1 — stop the Minecraft server** (`Stop-MinecraftServer`):
 
@@ -512,8 +533,8 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
      `RCON is not enabled in <ServerProperties> (enable-rcon, rcon.port, rcon.password)`.
 3. If not stopped: print in yellow
    `[stop-servers] Stopping the Minecraft server forcefully: changes since its last autosave are lost`,
-   re-query the processes and `Stop-Process -Id <pid> -Force -ErrorAction SilentlyContinue` each,
-   then `Wait-ForExit` the originally found processes for 15 s; if some still run,
+   `Stop-Process -Id <pid> -Force -ErrorAction SilentlyContinue` each process found in 1.1 (not a
+   new query), then `Wait-ForExit` them for 15 s; if some still run,
    `Stop-WithError 'The Minecraft server is still running'`.
 4. Log `Stopped the Minecraft server`.
 
@@ -586,6 +607,8 @@ Drasl), and if `$LASTEXITCODE -ne 0`:
 | `server-config.yaml` missing | `<ServerConfig> does not exist; run src/create_servers.py` (nothing stopped) |
 | Unparseable `server-config.yaml` line | `Cannot read this line of <path>: <line>` (nothing stopped) |
 | `mcServer.path` missing/empty | `mcServer.path is not set in <ServerConfig>` (nothing stopped) |
+| `<mcServer.path>\server.properties` missing | `<path> does not exist; check mcServer.path in <ServerConfig>, or run src/create_servers.py` (nothing stopped) |
+| A NeoForge server's working directory can't be read | `Cannot read the working directory of NeoForge server PID <pid>; leaving it alone` (not an error; that process is skipped) |
 | Minecraft server not running | `The Minecraft server is not running` (not an error; continues) |
 | RCON not configured | `RCON is not enabled in <path> (enable-rcon, rcon.port, rcon.password)`, then forced stop |
 | RCON connect timeout (5 s) | `RCON stop failed: connection to <host>:<port> timed out`, then forced stop |
@@ -700,3 +723,11 @@ Drasl), and if `$LASTEXITCODE -ne 0`:
     before finding the IP.
 20. `stop-servers.ps1` with no `server-config.yaml` next to it:
     `ERROR: <ServerConfig> does not exist; run src/create_servers.py`, exit 1, nothing stopped.
+21. `stop-servers.ps1` with `mcServer.path` pointing at a folder without `server.properties`:
+    `ERROR: <folder>\server.properties does not exist; check mcServer.path in <ServerConfig>, or run src/create_servers.py`,
+    exit 1, and a running NeoForge server is left running.
+22. Two NeoForge servers running, started the way `run.bat` starts them (`java @user_jvm_args.txt
+    @libraries/net/neoforged/neoforge/...`) from two folders, with RCON off: `stop-servers.ps1`
+    stops only the one whose working directory is `mcServer.path`; the other keeps running. With
+    `mcServer.path` pointing at a third folder that has a `server.properties`, it logs
+    `The Minecraft server is not running` and stops neither.
