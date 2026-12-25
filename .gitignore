@@ -20,6 +20,11 @@ server/lastIp
 server/server-config.yaml
 server/start-servers.ps1
 server/stop-servers.ps1
+
+# Generated client launcher (create_mc_client.py; the .jar is covered by *.jar)
+client/*.exe
+client/*.sh
+client/.mc-server-builder-client.json
 *.jar
 world/
 world_nether/

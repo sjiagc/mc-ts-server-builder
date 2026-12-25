@@ -41,6 +41,12 @@ auth_server:               # Drasl auth server, built by create_auth_server.py
     DataDirectory: "."
     StateDirectory: ./state
 
+client:                    # the launcher (an HMCL fork): create_mc_client.py builds its .jar, .exe
+                           # and .sh into <client> and <authServer>/www/client
+  repository: https://github.com/sjiagc/mc-ts-client.git
+  branch: ts/release       # built at the branch's latest commit, as the release version of the
+                           # latest release tag (vX.Y.Z) in its history, e.g. 3.17.3
+
 webServer:                 # nginx (create_web_server.py) and <authServer>/start-auth-server.ps1
   authPort: 20085          # HTTPS reverse proxy to Drasl
   webPort: 20095           # HTTPS web content from <authServer>/www

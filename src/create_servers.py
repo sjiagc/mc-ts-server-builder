@@ -1,8 +1,9 @@
-"""Build everything: the Minecraft server, the Drasl auth server and nginx, the mods, and the start/stop scripts.
+"""Build everything: the Minecraft server, the Drasl auth server and nginx, the mods, the client
+launcher, and the start/stop scripts.
 
 Steps:
-  1. Run create_mc_server.py, create_auth_server.py, create_web_server.py and setup_mods.py, in
-     that order, stopping at the first that fails. They install into the folders in the
+  1. Run create_mc_server.py, create_auth_server.py, create_web_server.py, setup_mods.py and
+     create_mc_client.py, in that order, stopping at the first that fails. They install into the folders in the
      installation section of src/config.yaml (create_mc_server.py also downloads authlib-injector).
   2. Write subnet and webServer into server/server-config.yaml, for start-servers.ps1:
        subnet             the subnet to find this machine's IP in (default 192.168.1.0/24;
@@ -37,7 +38,9 @@ START_SCRIPT = SERVER_DIR / "start-servers.ps1"
 OLD_START_SCRIPT = SERVER_DIR / "start-server.ps1"  # the name before start-servers.ps1
 STOP_SCRIPT = SERVER_DIR / "stop-servers.ps1"
 
-STEPS = ["create_mc_server.py", "create_auth_server.py", "create_web_server.py", "setup_mods.py"]
+STEPS = [
+    "create_mc_server.py", "create_auth_server.py", "create_web_server.py", "setup_mods.py", "create_mc_client.py",
+]
 DEFAULT_SUBNET = "192.168.1.0/24"
 
 
