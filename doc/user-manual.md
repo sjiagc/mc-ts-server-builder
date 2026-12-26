@@ -322,6 +322,12 @@ Send your players these steps:
    `https://<IP>:20085/authlib-injector`, and log in with the Drasl user name and password.
 5. **Install the modpack.** Download `https://<IP>:20095/modpack/<version>/<name>-<version>.mrpack`,
    and import it in the launcher as a modpack. Admins use the one in `<version>-admin/` instead.
+
+   Give the launcher the `.mrpack` file's own URL, not the folder's (`.../modpack/<version>/`).
+   The folder URL returns a web page listing the files, and the launcher fails with "Failed to
+   identify this modpack". In a browser, open the folder, right-click the `.mrpack` file and copy
+   its link. To install a downloaded file instead, note that the launcher's file picker shows only
+   `*.zip` files: change the file-type filter or type the file name.
 6. **Play.** Connect to `<IP>:20065`.
 
 The launcher calls itself "unofficial". That's expected: it is a custom build.
@@ -336,6 +342,7 @@ The launcher calls itself "unofficial". That's expected: it is a custom build.
 | `Could not decrypt ... with DPAPI` | Create the password file again, as the user who runs the start script |
 | `openssl verify failed ... permitted subtree violation` | The ICA's Name Constraints don't allow this IP: check `subnet` and the ICA |
 | The start script says a port doesn't answer | Look in `<authServer>\nginx\logs\error.log` and `<authServer>\drasl\logs\`. Check that nothing else uses 20085 or 20095 |
+| The launcher says "Failed to identify this modpack" | It was given the folder URL `.../modpack/<version>/`. Give it the `.mrpack` file's URL (section 9, step 5) |
 | nginx listens on 127.0.0.1, so players can't reach 20085 or 20095 | Run `<authServer>\start-auth-server.ps1 <IP>` once |
 | The IP changed but nothing was updated | Delete `<servers>\lastIp`, and start again |
 | Players can't log in to the game | Their Java, or the server's, doesn't trust the CA (section 3.4 and section 9), or the server was started without `start-servers.ps1`, which sets up authlib-injector |
