@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<!--
+  Template for <authServer>/www/intro.html. create_web_server.py copies it to
+  <authServer>/intro.template.html, and start-auth-server.ps1 fills in the {{...}} values on
+  every start and writes www/intro.html. Edit this file in src/, not the copies.
+  {{...}}_LINKS values are HTML lists (CLIENT_LINKS may be empty); every other value is
+  HTML-escaped text.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{SERVER_NAME}}: how to join</title>
+<style>
+  body { font-family: system-ui, sans-serif; line-height: 1.5; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  h1 { margin-bottom: 0.2rem; }
+  h2 { margin-top: 2.2rem; border-bottom: 1px solid #ddd; padding-bottom: 0.2rem; }
+  code, pre { font-family: ui-monospace, Consolas, monospace; background: #f3f3f3; border-radius: 4px; }
+  code { padding: 0.05rem 0.3rem; }
+  pre { padding: 0.6rem 0.8rem; overflow-x: auto; }
+  .note { background: #fff7e0; border-left: 4px solid #e0a800; padding: 0.5rem 0.8rem; }
+  .muted { color: #666; font-size: 0.9rem; }
+  table { border-collapse: collapse; }
+  td, th { border: 1px solid #ddd; padding: 0.3rem 0.6rem; text-align: left; }
+</style>
+</head>
+<body>
+<h1>{{SERVER_NAME}}: how to join</h1>
+<p class="muted">Updated {{UPDATED}} for the server at {{HOST}}.</p>
+
+<table>
+  <tr><th>Minecraft server</th><td><code>{{MC_ADDRESS}}</code></td></tr>
+  <tr><th>Accounts (Drasl)</th><td><a href="{{AUTH_URL}}/">{{AUTH_URL}}/</a></td></tr>
+  <tr><th>Auth server for the launcher</th><td><code>{{INJECTOR_URL}}</code></td></tr>
+  <tr><th>Downloads</th><td><a href="{{WEB_URL}}/">{{WEB_URL}}/</a></td></tr>
+</table>
+
+<p>Do the steps in order: the launcher and the game only reach this server once your computer and
+your Java trust its certificates (step 1).</p>
+
+<h2>1. Install the certificates</h2>
+
+<p class="note">Until you have done this step, your browser warns that this page and the downloads
+are not secure. That is expected here: continue to the site (for example <em>Advanced</em> →
+<em>Proceed</em>) to download the two files below.</p>
+
+<h3>1.1 Download them</h3>
+{{CERT_LINKS}}
+<p>The root certificate (RCA) is the one that matters for trust. The intermediate certificate (ICA)
+signed this server's certificate; install it too.</p>
+
+<h3>1.2 Windows</h3>
+<p>Either double-click each file → <em>Install Certificate…</em> → <em>Current User</em> → <em>Place all
+certificates in the following store</em>: <code>root-ca.crt</code> into <em>Trusted Root Certification
+Authorities</em>, <code>ica.crt</code> into <em>Intermediate Certification Authorities</em>. Or, in
+PowerShell in the folder with the files:</p>
+<pre>certutil -user -addstore Root root-ca.crt
+certutil -user -addstore CA ica.crt</pre>
+<p>Restart the browser afterwards.</p>
+
+<h3>1.3 macOS</h3>
+<p>In Terminal, in the folder with the files:</p>
+<pre>sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain root-ca.crt
+sudo security add-certificates -k /Library/Keychains/System.keychain ica.crt</pre>
+<p>Or open each file in <em>Keychain Access</em>, add it to the <em>System</em> keychain, open
+<code>root-ca.crt</code> there and set <em>Trust → When using this certificate</em> to <em>Always Trust</em>.</p>
+
+<h3>1.4 Java</h3>
+<p>Java does not use the Windows or macOS certificates: the Java that runs the launcher and the Java
+that runs the game both need them. In the launcher, <em>All Instances</em> → <em>Global Settings</em> →
+<em>Java</em> shows the Java the game uses; do this for it and for the Java you start the launcher with. With <code>&lt;java&gt;</code> its folder (the one holding <code>bin</code>):</p>
+<p>Windows, in PowerShell run as administrator:</p>
+<pre>&amp; "&lt;java&gt;\bin\keytool.exe" -importcert -cacerts -noprompt -storepass changeit -alias mc-server-root-ca -file root-ca.crt
+&amp; "&lt;java&gt;\bin\keytool.exe" -importcert -cacerts -noprompt -storepass changeit -alias mc-server-ica -file ica.crt</pre>
+<p>macOS or Linux:</p>
+<pre>sudo "&lt;java&gt;/bin/keytool" -importcert -cacerts -noprompt -storepass changeit -alias mc-server-root-ca -file root-ca.crt
+sudo "&lt;java&gt;/bin/keytool" -importcert -cacerts -noprompt -storepass changeit -alias mc-server-ica -file ica.crt</pre>
+<p class="muted"><code>changeit</code> is Java's default trust store password. "Certificate already exists" means it is
+already installed. Updating Java replaces its trust store: import them again after an update.</p>
+
+<h2>2. Get the launcher</h2>
+<p>Download the launcher for your system from <a href="{{WEB_URL}}/client/">{{WEB_URL}}/client/</a>:
+the <code>.exe</code> for Windows, the <code>.sh</code> for Linux or macOS, or the <code>.jar</code> for any
+system. It needs Java.</p>
+{{CLIENT_LINKS}}
+<p class="muted">Windows may say the <code>.exe</code> is unsigned: click <em>More info</em> → <em>Run anyway</em>. The
+launcher calls itself "unofficial"; that is expected, it is a custom build.</p>
+
+<h2>3. Create your account</h2>
+<p>Accounts are created in your browser, on the server's account site (Drasl), not in the launcher:
+the launcher only logs in to an account that already exists (step 4.2).</p>
+<ol>
+  <li>Ask the server admin for an invite link. Accounts can only be created with one.</li>
+  <li>Open the whole link in your browser, <code>?invite=…</code> included. It looks like
+    <code>{{AUTH_URL}}/web/registration?invite=…</code>.</li>
+  <li>Choose a user name and a password, and click <em>Register</em>. The user name is also your
+    name in the game.</li>
+</ol>
+<p>You can change your skin and password later at <a href="{{AUTH_URL}}/">{{AUTH_URL}}/</a>.</p>
+
+<h2>4. Add your account to the launcher</h2>
+<p>The launcher logs in with your account from step 3 through the server's auth server, using
+authlib-injector. Do this once per computer.</p>
+
+<h3>4.1 Add the auth server</h3>
+<ol>
+  <li>In the launcher, click the account entry at the top of the left sidebar (it says no account
+    yet, the first time) to open the <em>Account List</em>.</li>
+  <li>At the bottom of the list on the left, click <em>New Auth Server</em> (authlib-injector).</li>
+  <li>As the <em>Server URL</em>, enter <code>{{INJECTOR_URL}}</code>, and click <em>Next &gt;</em>.</li>
+  <li>The launcher shows the server's name (<em>Drasl</em>, unless the admin renamed it) and URL.
+    Click <em>Finish</em>.</li>
+</ol>
+<p class="muted">If this fails with a certificate or SSL error, the launcher's Java does not trust the
+certificates yet: see step 1.4.</p>
+
+<h3>4.2 Log in</h3>
+<ol>
+  <li>In the <em>Account List</em>, under <em>Add Account</em> on the left, click the server you just
+    added (<em>Drasl</em>, with <code>{{AUTH_HOST}}</code> under it).</li>
+  <li>Enter your <em>Username</em> and <em>Password</em> from step 3, and click <em>Log in</em>.</li>
+  <li>If your account has several players, choose the one to play as.</li>
+</ol>
+<p>The account then appears in the list; select it to play with it.</p>
+<p class="note">Don't use <em>Offline</em>: the launcher lets you add any name there, but this server
+checks every login against the auth server and refuses offline accounts.</p>
+<p class="muted">The login dialog also shows a <em>Register</em> link. It opens the registration page
+without an invite, so registering there fails: use your invite link instead (step 3).</p>
+
+<h2>5. Install the modpack</h2>
+<ol>
+  <li>In the launcher, open <em>All Instances</em> and, in the list of game directories on the left,
+    select <strong>Current</strong>. The modpack is installed into the selected game directory.</li>
+  <li>Choose <em>Install Modpack</em> → <em>Download from URL</em>.</li>
+  <li>Paste the URL of your modpack from the list below, and install it.</li>
+</ol>
+<p>Players:</p>
+{{PLAYER_MODPACK_LINKS}}
+<p>Admins only:</p>
+{{ADMIN_MODPACK_LINKS}}
+<p class="note">Copy the <code>.mrpack</code> file's own URL, as listed here. A folder URL such as
+<code>{{WEB_URL}}/modpack/…/</code> is a web page, and the launcher fails with "Failed to identify
+this modpack".</p>
+
+<h2>6. Play</h2>
+<ol>
+  <li>In the launcher, select the modpack's instance and your account, and click <em>Launch Game</em>.</li>
+  <li>In Minecraft, on the title screen, choose <em>Multiplayer</em> → <em>Add Server</em>, enter
+    <code>{{MC_ADDRESS}}</code> as the server address, and join it.</li>
+</ol>
+</body>
+</html>

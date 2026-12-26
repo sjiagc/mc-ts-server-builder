@@ -6,7 +6,7 @@ are the installation folders (section 3.1).
 
 ## 1. Purpose
 
-Get the mods listed under `mods` in `src/config.yaml` and install them:
+Get the mods listed under `modpack.mods` in `src/config.yaml` and install them:
 
 - Each mod comes from one of two places:
   - **Modrinth**: the newest *release* version for `minecraft.version` on NeoForge.
@@ -100,14 +100,16 @@ The script loads the file with `yaml.safe_load`. An empty file counts as `{}`.
 |---|---|---|
 | `minecraft.version` | Used in Modrinth `game_versions`, the modpack folder and file names, and the pack indexes. It goes through `str()`, so quote it in YAML. | It must be truthy. Otherwise: `minecraft.version is not set in <CONFIG_PATH>` |
 | `loader.type` | Only the value is checked. The script always sends `"neoforge"` to Modrinth. | It must equal `"neoforge"`. Otherwise: `loader.type must be 'neoforge'; setup_mods.py supports only NeoForge` |
-| `minecraft.server.properties.motd` | The pack's display name and its `.mrpack` file name. Each missing level counts as empty. If the value is falsy, the name is `"Minecraft"`. | none |
+| `modpack.name` | The pack's display name and its `.mrpack` file name. If it is missing or falsy, `minecraft.server.properties.motd` is used (each missing level counts as empty), and if that is falsy too, `"Minecraft"`. | none |
 | `installation.server` and `installation.authServer` | The two installation folders, through `installation_dirs` | none |
-| `mods` | The list of mods. A missing or null value counts as `[]`. | It must be a list. Otherwise: `mods in <CONFIG_PATH> must be a list` |
+| `modpack` | A mapping. A missing or null value counts as `{}`. | It must be a mapping. Otherwise: `modpack in <CONFIG_PATH> must be a mapping` |
+| `modpack.mods` | The list of mods. A missing or null value counts as `[]`. | It must be a list. Otherwise: `modpack.mods in <CONFIG_PATH> must be a list` |
+| `mods` (top level) | The old place of the list; not read. | It must be absent. Otherwise: `mods in <CONFIG_PATH> must move under modpack (modpack.mods)` |
 
 `loader.version` is **not** read. The NeoForge version comes from the installed server
 (section 6, step 2).
 
-#### Schema of a `mods` entry
+#### Schema of a `modpack.mods` entry
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -128,13 +130,13 @@ A `src` mod may be neither client nor server. It is then only built and publishe
 #### Validation
 
 The script checks the entries in list order and stops at the first error. In each message,
-`<where>` is `mods[<index>] (<id>)`.
+`<where>` is `modpack.mods[<index>] (<id>)`.
 
 1. The entry is not a mapping, or its `id` is falsy:
-   `mods[<index>] in <CONFIG_PATH> needs an id`
+   `modpack.mods[<index>] in <CONFIG_PATH> needs an id`
 2. `str(id)` does not fully match `[A-Za-z0-9][A-Za-z0-9._-]*`:
    `<where>: the id may contain only letters, digits, '.', '_' and '-'`
-3. The id is already in use: `The id <id> is used twice in mods`
+3. The id is already in use: `The id <id> is used twice in modpack.mods`
 4. For each of `client`, `server` and `admin` in that order: the value is present and not a
    bool. An explicit `null` counts as not a bool. Message: `<where>: <field> must be true or false`
 5. `admin` is truthy and `client` is not:
@@ -194,7 +196,8 @@ old jars from it.
 ### 5.2 `build/mods-src/<id>/`
 
 A shallow git clone of `src.repo` at the configured ref, plus that clone's Gradle build output.
-The script keeps it between runs and updates it in place.
+The script keeps it between runs and updates it in place. Next to it, `build/mods-src/<id>.build.json`
+records what it was last built from (step 7, common §7).
 
 ### 5.3 `build/mvn-repo/`
 
@@ -248,11 +251,11 @@ The script writes two packs. Each pack is deleted and rebuilt on every run.
 In this table:
 
 - `<mc>` is `str(minecraft.version)`.
-- `<P>` is the pack name: `str(motd)`, or `"Minecraft"` if `motd` is falsy.
+- `<P>` is the pack name: `str(modpack.name)`; if that is falsy, `str(motd)`; if that is falsy too, `"Minecraft"`.
 - `<F>` is `<P>` with each run of characters outside `[A-Za-z0-9._-]` replaced by one `-`, then
   `-` stripped from both ends. If the result is empty, it is `modpack`. `<F>` never contains
-  `(admin)`. Example: `Green Hill` gives `Green-Hill-26.3.mrpack` and
-  `Green-Hill-26.3-admin.mrpack`.
+  `(admin)`. Example: `TS-ModPack` gives `TS-ModPack-26.3.mrpack` and
+  `TS-ModPack-26.3-admin.mrpack`; `Green Hill` gives `Green-Hill-26.3.mrpack`.
 
 Mods appear in `config.yaml` order everywhere. Each pack folder contains:
 
@@ -345,7 +348,7 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
    This check runs after step 2.
 4. **Resolve the Modrinth mods.** Log
    `Minecraft <mc>, NeoForge <neoforge>: <N> mods in config.yaml`, where N is the number of
-   entries in `mods`. Then, for each entry with `src` None, in config order:
+   entries in `modpack.mods`. Then, for each entry with `src` None, in config order:
    1. Fetch the project. On HTTP 404, fail with:
       `<name> is not a Modrinth project (check modrinth.com/mod/<name>)`
       Re-raise any other HTTP error.
@@ -475,11 +478,25 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
          - `src`: `{"repo": <repo>, "ref": <commit description>}`
          - `path`: the jar inside the clone. The jar is not copied into `build/mods`.
 
-      Source mods are rebuilt on every run.
+      **Skipping an unchanged build** (common §7), before step 1. The state file is
+      `build/mods-src/<id>.build.json`. The key is `{"repo": <repo>, "tag" or "branch": <ref>,
+      "commit": remote_commit(git, repo, kind, ref), "deps": {<dep id>: <its commit>},
+      "mvnRepo": <MVN_REPO as a full POSIX path>}`. `deps` holds the source-built deps, sorted,
+      with the commit each was built from in this run (or found current), so a rebuilt dep
+      rebuilds the mods built against it. The output is `<clone>/<the recorded jar path>`.
+      - If the recorded `jar` exists, `build/mvn-repo` is a non-empty folder (the mods built
+        against this one need what it published), and `is_current`: log
+        `=== <id>: <recorded version> is already built, no change in the source; skipping the build`,
+        and make the entry (step 7) from the recorded jar and version.
+      - Otherwise `forget` the state and run steps 1 to 6. After step 6 set the key's `commit`
+        to `head_commit` of the clone and `record` it with `jar` (relative to the clone, POSIX)
+        and `version` (the commit description).
+
+      Either way, the mod's commit is noted for the mods built after it.
    6. Add each built jar to the file-name map. If the name is already in the map (from Modrinth
       or from an earlier build), fail with:
       `<id> builds <file>, a file name another mod already has`
-8. **Order.** Combine the Modrinth and built entries and sort them by their index in `mods`
+8. **Order.** Combine the Modrinth and built entries and sort them by their index in `modpack.mods`
    (`config.yaml` order).
 9. **Install the server mods.** These are the entries with `server` true.
    - Create `<server>/mods`. Read the old manifest's `files` list (`[]` if the manifest or the
@@ -521,13 +538,15 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
 - **Modrinth versions:** resolved again on every run, so a newer release is picked up. Jars
   already in `build/mods` with a matching SHA-512 are not downloaded again. A failed or partial
   download is replaced next time. Old versions stay in `build/mods`.
-- **Source mods:** always fetched again, cleaned with `git clean -fdx`, given a fresh
-  `local.properties`, built and published, even when nothing changed. A changed `src.repo` is
+- **Source mods:** skipped when the tag or branch still points to the recorded commit, no
+  source-built dep was rebuilt, the jar is there and `build/mvn-repo` is not empty (step 7).
+  Otherwise fetched again, cleaned with `git clean -fdx`, given a fresh `local.properties`, built
+  and published. Delete `build/mods-src/<id>.build.json` to force a rebuild. A changed `src.repo` is
   applied with `remote set-url`. Moving between a tag and a branch works through the fetch and
   checkout commands. Published artifacts in `build/mvn-repo` are overwritten by the builds and
   never deleted.
 - **Server mods:** the manifest lets the script remove its own jars when they are dropped from
-  `mods`, have `server` set to false, or are replaced by a jar with a new file name. Jars that
+  `modpack.mods`, have `server` set to false, or are replaced by a jar with a new file name. Jars that
   are unchanged are not copied again. Other jars are left alone.
 - **Modpacks:** both pack folders are deleted and rebuilt on every run. The version id stays the
   same as long as the contents stay the same. Pack folders for other Minecraft versions are
@@ -545,18 +564,20 @@ Unless stated otherwise, the run stops at the first error.
 |---|---|
 | `minecraft.version` falsy | `minecraft.version is not set in <CONFIG_PATH>` |
 | `loader.type` is not `neoforge` | `loader.type must be 'neoforge'; setup_mods.py supports only NeoForge` |
-| `mods` not a list | `mods in <CONFIG_PATH> must be a list` |
-| Entry is not a mapping, or has no id | `mods[<i>] in <CONFIG_PATH> needs an id` |
-| Invalid id characters | `mods[<i>] (<id>): the id may contain only letters, digits, '.', '_' and '-'` |
-| Duplicate id | `The id <id> is used twice in mods` |
-| `client`, `server` or `admin` not a bool | `mods[<i>] (<id>): <field> must be true or false` |
-| `admin` without `client` | `mods[<i>] (<id>): admin: true is for client mods; set client: true too` |
-| Modrinth mod without a name | `mods[<i>] (<id>) needs a name (a Modrinth project slug or id), or a src section` |
+| Top-level `mods` present | `mods in <CONFIG_PATH> must move under modpack (modpack.mods)` |
+| `modpack` not a mapping | `modpack in <CONFIG_PATH> must be a mapping` |
+| `modpack.mods` not a list | `modpack.mods in <CONFIG_PATH> must be a list` |
+| Entry is not a mapping, or has no id | `modpack.mods[<i>] in <CONFIG_PATH> needs an id` |
+| Invalid id characters | `modpack.mods[<i>] (<id>): the id may contain only letters, digits, '.', '_' and '-'` |
+| Duplicate id | `The id <id> is used twice in modpack.mods` |
+| `client`, `server` or `admin` not a bool | `modpack.mods[<i>] (<id>): <field> must be true or false` |
+| `admin` without `client` | `modpack.mods[<i>] (<id>): admin: true is for client mods; set client: true too` |
+| Modrinth mod without a name | `modpack.mods[<i>] (<id>) needs a name (a Modrinth project slug or id), or a src section` |
 | Same Modrinth name twice | `The Modrinth project <name> is listed twice in mods` |
-| Modrinth mod with neither side | `mods[<i>] (<id>) is neither client nor server: set one to true` |
-| `src` not a mapping, or no repo | `mods[<i>] (<id>): src needs a repo (a git repository)` |
-| Both tag and branch | `mods[<i>] (<id>): src has both a tag and a branch; give one` |
-| Bad `src.deps` | `mods[<i>] (<id>): src.deps must be a list of mod ids` |
+| Modrinth mod with neither side | `modpack.mods[<i>] (<id>) is neither client nor server: set one to true` |
+| `src` not a mapping, or no repo | `modpack.mods[<i>] (<id>): src needs a repo (a git repository)` |
+| Both tag and branch | `modpack.mods[<i>] (<id>): src has both a tag and a branch; give one` |
+| Bad `src.deps` | `modpack.mods[<i>] (<id>): src.deps must be a list of mod ids` |
 | Dep is not an id | `<id> depends on <dep>, which is not an id in mods` |
 | Dep on itself | `<id> depends on itself` |
 | Server not installed (no `run.bat`, or no NeoForge library folder) | `The Minecraft server is not installed in <server>: run create_servers.py first` |
@@ -606,7 +627,7 @@ Unless stated otherwise, the run stops at the first error.
 
 ## 10. Acceptance checks
 
-1. **Empty `mods`.** With an installed server and `www`:
+1. **Empty `modpack.mods`.** With an installed server and `www`:
    - The run succeeds and needs neither git nor Java.
    - `build/mvn-repo` exists.
    - The manifest is `{"files": []}`.
@@ -627,7 +648,7 @@ Unless stated otherwise, the run stops at the first error.
    - `client: null` fails with `client must be true or false`.
 5. **Modrinth version choice.** Given releases, betas and alphas, the chosen version is the
    release with the latest `date_published`, and its primary file is used.
-6. **Dependency check.** A client Modrinth mod that requires a project missing from `mods` fails
+6. **Dependency check.** A client Modrinth mod that requires a project missing from `modpack.mods` fails
    with a message that names the dependency by its slug. A required dependency that is only
    `server: true` fails with `... (client) requires <dep>, which is not client: true`.
 7. **Download reuse.**

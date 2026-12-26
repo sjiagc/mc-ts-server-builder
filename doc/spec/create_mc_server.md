@@ -7,7 +7,8 @@ Builds or updates a NeoForge Minecraft dedicated server in the `installation.ser
 
 1. Picks the NeoForge version (the configured one, or the latest stable build for the Minecraft version).
 2. Checks that the `java` on PATH is new enough for that Minecraft version.
-3. Downloads the NeoForge installer and installs the server.
+3. Installs the server with the NeoForge installer, kept in `build/` and downloaded only when
+   it is not there or does not match its published SHA-256.
 4. Runs the server once so it writes `eula.txt`.
 5. Accepts the EULA, but only if `minecraft.eula` is `true` in `config.yaml`.
 6. Writes the configured `server.properties` values.
@@ -47,9 +48,10 @@ D:\develop\py-envs\mc\python.exe src/create_mc_server.py
 
 **Third-party:** `yaml` (PyYAML, `pyyaml>=6.0` in `src/requirements.txt`). Only `yaml.safe_load` is used.
 
-**From `src/installation.py`** (imported as `from installation import CONFIG_PATH, installation_dirs`;
+**From `src/installation.py`** (imported as `from installation import BUILD_DIR, CONFIG_PATH, installation_dirs`;
 the script's folder `src/` is on `sys.path` because the script runs from there):
 
+- `BUILD_DIR`: `<repo>/build`. The installer is kept there.
 - `CONFIG_PATH`: the absolute path `<repo>/src/config.yaml`, where `<repo>` is the parent of the folder
   that holds `installation.py`.
 - `installation_dirs(config) -> dict[str, Path]`: only the `"server"` entry is used. It is
@@ -70,6 +72,7 @@ the script's folder `src/` is on `sys.path` because the script runs from there):
 |---|---|
 | NeoForge release versions list (JSON) | `https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge` |
 | NeoForge installer jar | `https://maven.neoforged.net/releases/net/neoforged/neoforge/<nf>/neoforge-<nf>-installer.jar` |
+| NeoForge installer SHA-256 | the same URL with `.sha256` appended: the hex digest, optionally followed by whitespace and more text |
 | Mojang version manifest (JSON) | `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` |
 | Mojang per-version JSON | the `url` field of the matching manifest entry |
 | authlib-injector latest release metadata (JSON) | `https://authlib-injector.yushi.moe/artifact/latest.json` |
@@ -93,7 +96,7 @@ The file is read as UTF-8 with `yaml.safe_load`. An empty file is treated as `{}
 | `loader.type` | string | required | Mod loader. | Must equal `neoforge` exactly, or the script fails. |
 | `loader.version` | string or null | optional; default null | NeoForge version, e.g. `"26.3.0.12"`. Null or empty means the latest stable build. | If set, it must be in the NeoForge versions list (exact string match, so it must be a string). |
 
-The script ignores all other keys (`auth_server`, `client`, `webServer`, `mods`, `installation.client`,
+The script ignores all other keys (`auth_server`, `client`, `webServer`, `modpack`, `installation.client`,
 `installation.authServer`).
 
 The current repo values are `minecraft.version: "26.3"`, `eula: true`, `loader.type: neoforge`,
@@ -107,7 +110,9 @@ The current repo values are `minecraft.version: "26.3"`, `eula: true`, `loader.t
 - `<server>/libraries/net/neoforged/neoforge/<nf>/win_args.txt` (on Windows, `os.name == "nt"`) or
   `.../unix_args.txt` (everywhere else). The script only checks that it exists, as a marker that NeoForge
   is installed. The server launch passes it as a Java `@argfile`.
-- `<server>/neoforge-<nf>-installer.jar`: the script checks that it exists, to skip the download.
+- `build/neoforge-<nf>-installer.jar`: if it exists, it is hashed with SHA-256 to decide whether to skip the download.
+- `<server>/neoforge-<nf>-installer.jar`: where earlier versions of the script downloaded the installer. If it exists and
+  `build/` has no installer for `<nf>`, it is moved there.
 - `<server>/eula.txt`: the script checks that it exists.
 - `<server>/server.properties`: read as UTF-8 and split into lines, both for updating it and for reading
   `level-name`.
@@ -126,14 +131,14 @@ The current repo values are `minecraft.version: "26.3"`, `eula: true`, `loader.t
 
 ## 5. Outputs
 
-All outputs are under `<server>` (the resolved `installation.server`). The script creates the folder
-with its parents if needed.
+All outputs are under `<server>` (the resolved `installation.server`), except the installer in
+`build/`. The script creates the folders with their parents if needed.
 
 | Path | Created/modified by | Content rules |
 |---|---|---|
 | `<server>/` | step 3 and step 8 | Created with `mkdir(parents=True, exist_ok=True)`. |
-| `<server>/neoforge-<nf>-installer.jar` | step 3 | The installer, downloaded byte for byte. It is kept after the install. |
-| `<server>/neoforge-<nf>-installer.jar.part` | step 3 (temporary) | Download target. It is renamed to the final name when the download completes. |
+| `build/neoforge-<nf>-installer.jar` | step 3 | The installer, downloaded byte for byte and SHA-256 checked. It is kept for later installs. |
+| `build/neoforge-<nf>-installer.jar.download` (and its `.part`) | step 3 (temporary) | Download target. It is hashed once complete, renamed to the final name if the hash matches and deleted if not. |
 | Everything the NeoForge installer writes (`libraries/`, `run.bat`, `run.sh`, `user_jvm_args.txt`, installer log, etc.) | step 3 | Written by NeoForge, not by this script. |
 | `<server>/eula.txt` | step 4 (the server writes it), then step 5 | If `minecraft.eula` is `true`, it is overwritten on every run with exactly the two lines shown below the table. |
 | `<server>/server.properties` | step 6 (and again after step 7) | Configured keys are set in place, and missing keys are appended (see §6 step 6). The file is written as UTF-8 text, with each line ending in the platform's line separator (`\r\n` on Windows) and a separator after the last line. |
@@ -218,11 +223,18 @@ The script never writes outside `<server>`. It does not change `config.yaml`, `u
    - The args file is `SERVER_DIR/libraries/net/neoforged/neoforge/<nf>/win_args.txt` (on Windows) or
      `.../unix_args.txt`.
    - If the args file exists, log `NeoForge <nf> is already installed in <SERVER_DIR>` and skip this step.
-   - Otherwise, create `SERVER_DIR`. If `neoforge-<nf>-installer.jar` is missing from `SERVER_DIR`, log
-     `Downloading <url>` and download it from `<NEOFORGE_MAVEN>/<nf>/neoforge-<nf>-installer.jar`.
-     No checksum is checked for the installer.
+   - Otherwise, create `SERVER_DIR` and get the installer:
+     - `url = <NEOFORGE_MAVEN>/<nf>/neoforge-<nf>-installer.jar`. Fetch `url + ".sha256"`; the expected
+       hash is its first whitespace-separated token, lowercased.
+     - Create `BUILD_DIR`. If `SERVER_DIR/neoforge-<nf>-installer.jar` exists and
+       `BUILD_DIR/neoforge-<nf>-installer.jar` does not, move the first to the second.
+     - If `BUILD_DIR/neoforge-<nf>-installer.jar` exists and its SHA-256 matches, log
+       `Using the NeoForge installer in <path>`.
+     - Otherwise log `Downloading <url>`, download it to `neoforge-<nf>-installer.jar.download` there,
+       and hash it. On a mismatch delete it and fail; otherwise rename it to the final name and log
+       `Saved <path> (SHA-256 verified)`.
    - Log `Running the NeoForge installer (this downloads Minecraft and its libraries)`.
-   - Run `[java, "-jar", "neoforge-<nf>-installer.jar", "--install-server", "."]` with the working
+   - Run `[java, "-jar", "<absolute path of the installer>", "--install-server", "."]` with the working
      directory `SERVER_DIR` and stdin set to the null device. Its stdout and stderr are inherited, not
      captured. There is no timeout.
    - Fail if the exit code is non-zero or if the args file still does not exist afterwards.
@@ -317,7 +329,7 @@ Later steps do not run.
 | Item | Second run |
 |---|---|
 | NeoForge version lookup, Mojang Java check, `java -version` | Always repeated (network access needed). With `loader.version: null`, a newer stable NeoForge build may be picked, which causes a fresh install next to the old one. |
-| Installer download | Skipped if `neoforge-<nf>-installer.jar` exists. |
+| Installer download | Only when NeoForge `<nf>` is not installed yet. Skipped if `build/neoforge-<nf>-installer.jar` matches its published SHA-256; a missing or corrupt one is downloaded again. |
 | NeoForge install | Skipped if the args file for `<nf>` exists. |
 | First run (eula.txt) | Skipped if `eula.txt` exists. |
 | EULA acceptance | If `minecraft.eula: true`, `eula.txt` is rewritten every run. Otherwise it is left as is and never reverted. |
@@ -345,6 +357,7 @@ All `BuildError` messages are printed as `[create_mc_server] ERROR: <message>`, 
 | First run did not create eula.txt | `The server's first run did not create eula.txt` |
 | Server run exceeds 600 s (process killed) | `The server's first run did not finish within 600s` or `The server's initial start did not finish within 600s` |
 | World folder missing after the start/stop run | `The server did not generate world '<level>'; see <SERVER_DIR>/logs/latest.log` |
+| NeoForge installer hash does not match | The downloaded file is deleted. Message: `neoforge-<nf>-installer.jar has SHA-256 <actual>, expected <expected>` |
 | authlib-injector hash does not match | The `.part` file is deleted. Message: `authlib-injector download has SHA-256 <actual>, expected <expected>` |
 | HTTP/network errors, timeouts, invalid JSON or YAML, missing JSON keys, file permission errors, Ctrl+C | Not handled. The exception propagates with a traceback and a non-zero exit. A partial download is left only as a `.part` file, never under the final name. A running server child is killed (`finally`). |
 
@@ -357,8 +370,7 @@ All `BuildError` messages are printed as `[create_mc_server] ERROR: <message>`, 
   hardcode a Minecraft or NeoForge version.
 - **Official sources only:** NeoForge from `maven.neoforged.net`, Java requirements from Mojang's
   `piston-meta`, and authlib-injector from `authlib-injector.yushi.moe`. The authlib-injector jar must pass
-  its published SHA-256 before it is put in place. No checksum is published for the NeoForge installer
-  through the API used, so none is checked.
+  its published SHA-256 before it is put in place, and so must the NeoForge installer.
 - **Secrets:** property values, including `rcon.password`, are written only to `server.properties`. They are never
   logged, and the log reports only the number of properties set.
 - **No hang:** each server run is limited to 600 s. The child process is always killed on exit from the run helper.

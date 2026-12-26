@@ -104,7 +104,7 @@ A tool's location is found with `shutil.which`. If it isn't on PATH:
   `config.yaml`, resolve against `ROOT_DIR`. Every subprocess gets an explicit `cwd`.
 - **Generated PowerShell scripts resolve relative paths against their own folder,**
   `$PSScriptRoot`, including paths read from `<servers>/server-config.yaml` (such as
-  `mcServer.path` and the `ica` paths). Paths that a
+  `mcServer.path` and the `certs` paths). Paths that a
   generating script writes into them are relative to the generated script's folder, made with
   `windows_relative`, and turned back into full paths at run time with
   `[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '<relative>'))`.
@@ -167,7 +167,8 @@ scripts convert them with `str()`, because YAML reads `26.3` as a number.
 | `webServer.authPort` | int | `20085` | nginx TLS port in front of Drasl |
 | `webServer.webPort` | int | `20095` | nginx TLS port serving `<authServer>/www` |
 | `webServer.certValidityYears` | int | `5` | server certificate validity, capped at the ICA's expiry |
-| `mods` | list | `[]` | mods; the entry schema is in [setup_mods.md](setup_mods.md) |
+| `modpack.name` | string or null | `null` | modpack name launchers show; `null` = `minecraft.server.properties.motd` |
+| `modpack.mods` | list | `[]` | mods; the entry schema is in [setup_mods.md](setup_mods.md) |
 
 ## 5. `<servers>/server-config.yaml` schema
 
@@ -175,7 +176,9 @@ This file holds settings for this machine. It is in `<servers>`, next to `start-
 `stop-servers.ps1` (with the defaults `server/server-config.yaml`). It is git-ignored, and both
 the user and scripts write it. `start-servers.ps1` reads `subnet`, `webServer.authPort` and
 `mcServer.path`; `stop-servers.ps1` reads `mcServer.path`; `<authServer>/start-auth-server.ps1`
-reads the `ica` paths.
+reads the `certs` paths: `certs.ica.key`, `keyPasswordDpapiFile` and `cert` to issue the server
+certificate, and `certs.rca.cert` and `certs.ica.cert` to publish the two certificates in
+`<authServer>/www/cert`.
 
 ```yaml
 # <header comment lines>
@@ -184,10 +187,13 @@ webServer:
   authPort: 20085             # comment
 mcServer:
   path: 'mc'  # comment       (the Minecraft server's folder; relative to <servers>)
-ica:                          # comment
-  key: <path or null>
-  keyPasswordDpapiFile: <path or null>
-  cert: <path or null>
+certs:                        # comment
+  rca:                        # the root CA
+    cert: <path or null>
+  ica:                        # the intermediate CA
+    key: <path or null>
+    keyPasswordDpapiFile: <path or null>
+    cert: <path or null>
 ```
 
 ### 5.1 Format rules
@@ -195,8 +201,10 @@ ica:                          # comment
 The PowerShell readers parse a restricted subset of YAML, and the Python writers must keep the
 file within it:
 
-- **Shape:** two levels at most. A top-level `key: value`, or `key:` followed by indented
-  `key: value` lines.
+- **Shape:** `key: value` lines, nested by indentation (spaces). A `key:` with nothing after it
+  opens a section; the lines indented deeper than it belong to it. The readers name a nested
+  value by its keys joined with `.`, for example `certs.ica.key`. `certs` is three levels deep;
+  every other section is two.
 - **Comments:** lines that are blank or start with `#` are skipped. After a plain value, `#`
   starts a comment.
 - **Values:** plain, single-quoted (`''` stands for a `'`), or double-quoted (no escapes). A
@@ -215,7 +223,7 @@ block, comments and quoting included, exactly as it is.
 | `subnet` | `create_servers.py` | an existing value is kept; otherwise `192.168.1.0/24` |
 | `webServer` | `create_servers.py` | `authPort` from `config.yaml` |
 | `mcServer` | `create_servers.py`, then the user | `path`: an existing non-empty value is kept as it is; otherwise `installation.server` relative to `<servers>` (`mc` with the defaults). Always written single-quoted |
-| `ica` | `create_web_server.py` (if missing), then the user | added with `null` values only if there is no `ica` block; never changed after that |
+| `certs` | `create_web_server.py` (if missing), then the user | added with `null` values only if there is no `certs` block; a top-level `ica` block (the earlier layout) is replaced by a `certs` block with its values; never changed after that |
 
 ## 6. Who writes what
 
@@ -223,10 +231,12 @@ block, comments and quoting included, exactly as it is.
 |---|---|---|
 | `build/drasl/` | `create_auth_server.py` | git clone |
 | `build/nginx-<v>.zip` | `create_web_server.py` | download |
+| `build/neoforge-<nf>-installer.jar` | `create_mc_server.py` | NeoForge installers, kept for reuse |
 | `build/mods/` | `setup_mods.py` | downloaded Modrinth jars |
 | `build/mods-src/<id>/` | `setup_mods.py` | git clones of source mods |
 | `build/mvn-repo/` | the source mods' `gradlew publish` | local Maven repository |
 | `build/mc-ts-client/` | `create_mc_client.py` | git clone |
+| `build/drasl.build.json`, `build/mc-ts-client.build.json`, `build/mods-src/<id>.build.json` | `create_auth_server.py`, `create_mc_client.py`, `setup_mods.py` | build state (§7): what the build tree was last built from |
 | `<server>/` | `create_mc_server.py` | NeoForge server, `server.properties`, `eula.txt`, `authlib-injector.jar` |
 | `<mcServer.path>/server.properties` (`server-ip`) | `start-servers.ps1` | at run time; `<server>` unless `mcServer.path` was changed |
 | `<mcServer.path>/user_jvm_args.txt` (marker block) | `start-servers.ps1` | at run time |
@@ -238,6 +248,9 @@ block, comments and quoting included, exactly as it is.
 | `<authServer>/nginx/conf/nginx.conf` (listen IP) | `start-auth-server.ps1` | at run time |
 | `<authServer>/www/modpack/` | `setup_mods.py` | rebuilt every run |
 | `<authServer>/www/client/` | `create_mc_client.py` | only the files in its list |
+| `<authServer>/www/cert/root-ca.crt`, `ica.crt` | `start-auth-server.ps1` | at run time, every start; certificates only, from `certs.rca.cert` and `certs.ica.cert` |
+| `<authServer>/www/intro.html` | `start-auth-server.ps1` | at run time, every start, from `<authServer>/intro.template.html` |
+| `<authServer>/intro.template.html` | `create_web_server.py` | copied from `src/intro.template.html` |
 | `<authServer>/start-auth-server.ps1`, `stop-auth-server.ps1` | `create_web_server.py` | generated |
 | `<client>/` | `create_mc_client.py` | only the files in its list |
 | `<servers>/start-servers.ps1`, `stop-servers.ps1` | `create_servers.py` | generated; `<servers>` is `<authServer>`'s parent, default `server/` |
@@ -249,3 +262,26 @@ folders. The `.gitignore` covers `build/`,
 `server/mc/`, `server/auth-server/`, `server/lastIp`, `server/server-config.yaml`, the two
 `server/*-servers.ps1` scripts, `*.jar`, `client/*.exe`, `client/*.sh` and
 `client/.mc-server-builder-client.json`.
+
+## 7. `src/build_state.py`
+
+The three scripts that build from source (`create_auth_server.py`, `create_mc_client.py` and
+`setup_mods.py`) skip a build when nothing it is built from has changed. A successful build
+writes a **state file** next to its build tree: UTF-8 JSON, `{"key": {...}, <extra>}`, indented
+by 2, with a trailing newline. The key holds the repository, the ref (`tag` or `branch`) and the
+full commit, plus whatever else changes the output. The next run computes the key again and
+builds only if it differs from the recorded one, the state file is missing or unreadable, or an
+output listed by the script is gone. Deleting a state file forces a rebuild.
+
+| Function | Does |
+|---|---|
+| `remote_commit(git, repository, kind, ref)` | The commit the ref points to in the remote, from `git ls-remote <repository> <refs>` (nothing is fetched; stdin is the null device). `kind` `branch`: `refs/heads/<ref>`. `kind` `tag`: `refs/tags/<ref>` and `refs/tags/<ref>^{}`; the peeled `^{}` line, the commit an annotated tag points to, wins when listed. Returns `None` if git fails or nothing matches. Another `kind` raises `ValueError` |
+| `head_commit(git, clone)` | `git rev-parse HEAD` in the clone: the full commit that was built |
+| `load(state_file)` | The recorded dict, or `None` if the file is missing, not JSON, or not an object |
+| `is_current(state_file, key, outputs)` | `False` if any key value is `None` (a commit that could not be looked up never matches), if `outputs` is empty, or if an output path does not exist; otherwise whether the recorded `key` equals `key` |
+| `forget(state_file)` | Deletes the state file (no error if missing). Called before a build starts, so a failed or interrupted build is built again |
+| `record(state_file, key, **extra)` | Writes the state file (creating its folder), after a successful build |
+
+After a build, each script replaces the key's `commit` with `head_commit` of the clone, so the
+state names what was actually built. If the ref moved between the lookup and the fetch, the next
+run sees the newer commit and builds again.

@@ -17,11 +17,17 @@ Steps:
   4. Copy HMCL-X.Y.Z.jar, .exe and .sh into <client> and <authServer>/www/client (served on the
      webPort), replacing the files an earlier run put there. Other files there are left alone.
 
+Steps 1 to 3 are skipped when the branch's latest commit (asked from the remote with git
+ls-remote) is the one build/mc-ts-client last built and its files are still there (recorded in
+build/mc-ts-client.build.json; see build_state.py). Step 4 always runs. Delete that file to force
+a rebuild.
+
 The build is unsigned, so the launcher calls itself unofficial, and it cannot update itself:
 HMCL checks for and applies updates only when its own signature verifies, so it never offers
 to replace this build with the official HMCL.
 
-Re-running is safe: it rebuilds from the branch's latest commit.
+Re-running is safe: it rebuilds from the branch's latest commit, or only reinstalls the files
+when that commit is already built.
 
 Usage:
   D:\\develop\\py-envs\\mc\\python.exe src/create_mc_client.py
@@ -40,10 +46,12 @@ from pathlib import Path
 
 import yaml
 
+import build_state
 from installation import BUILD_DIR as BUILD_ROOT
 from installation import CONFIG_PATH, ROOT_DIR, installation_dirs, servers_dir
 
 BUILD_DIR = BUILD_ROOT / "mc-ts-client"
+STATE_FILE = BUILD_ROOT / "mc-ts-client.build.json"  # what build/mc-ts-client was last built from
 ARTIFACTS_DIR = BUILD_DIR / "HMCL" / "build" / "libs"
 GRADLEW = "gradlew.bat" if os.name == "nt" else "gradlew"
 EXTENSIONS = [".jar", ".exe", ".sh"]
@@ -212,10 +220,24 @@ def main() -> int:
             if not needed.exists():
                 raise BuildError(f"{needed} does not exist: run create_servers.py first")
         git = require_tool("git")
-        find_java_home()
 
-        checkout(git, client["repository"], client["branch"])
-        artifacts = build(*resolve_version(git))
+        key = {
+            "repository": client["repository"],
+            "branch": client["branch"],
+            "commit": build_state.remote_commit(git, client["repository"], "branch", client["branch"]),
+        }
+        state = build_state.load(STATE_FILE) or {}
+        artifacts = [ARTIFACTS_DIR / name for name in state.get("artifacts", [])]
+        if build_state.is_current(STATE_FILE, key, artifacts):
+            log(f"{BUILD_DIR} already holds {client['branch']} at {key['commit'][:12]}: "
+                "no change in the source, skipping the build")
+        else:
+            find_java_home()
+            build_state.forget(STATE_FILE)
+            checkout(git, client["repository"], client["branch"])
+            artifacts = build(*resolve_version(git))
+            key["commit"] = build_state.head_commit(git, BUILD_DIR)  # what was actually built
+            build_state.record(STATE_FILE, key, artifacts=[artifact.name for artifact in artifacts])
         for dest in dirs["client"], www / "client":
             install(artifacts, dest)
     except BuildError as error:

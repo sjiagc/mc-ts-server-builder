@@ -12,7 +12,7 @@ Steps:
        webServer.authPort copied from src/config.yaml
        mcServer.path      the Minecraft server's folder (default installation.server, relative to
                           this folder; an existing value is kept when this script re-runs)
-     Other sections, such as ica (added by create_web_server.py), are copied unchanged.
+     Other sections, such as certs (added by create_web_server.py), are copied unchanged.
   3. Write start-servers.ps1, which starts the auth server and then the Minecraft server (see its
      help). The path to installation.authServer is written into it, relative to the script's
      folder: re-run this script after changing it. The Minecraft server is found at run time
@@ -101,7 +101,7 @@ def write_server_config() -> None:
         raise BuildError(f"subnet {subnet!r} in {SERVER_CONFIG} is not a subnet like 192.168.1.0/24") from error
 
     auth_port = web_server_settings(load_config())["authPort"]
-    # Sections this script does not own (such as ica) are kept exactly as they are.
+    # Sections this script does not own (such as certs) are kept exactly as they are.
     others = "".join(
         block for key, block in split_server_config(text) if key not in (None, "subnet", "webServer", "mcServer")
     )
@@ -133,30 +133,29 @@ def _fill(template: str) -> str:
 # Read server-config.yaml and find the Minecraft server; used by both scripts.
 SERVER_CONFIG_FUNCTIONS = r'''
 function Read-ServerConfig([string]$Path) {
-    # Reads the simple two-level YAML that create_servers.py writes ("key: value" and one level of
-    # nesting) into a hashtable with keys like 'subnet', 'webServer.authPort' and 'ica.key'.
-    # Values may be plain or quoted ('it''s' or "x"); a # after a plain value starts a comment;
-    # a plain null or ~ reads as ''.
+    # Reads the simple YAML in server-config.yaml ("key: value" lines, nested by indentation) into
+    # a hashtable with keys like 'subnet', 'webServer.authPort' and 'certs.ica.key'.
+    # A key with nothing after it starts a section. Values may be plain or quoted ('it''s' or "x");
+    # a # after a plain value starts a comment; a plain null or ~ reads as ''.
     $values = @{}
-    $section = ''
+    $sections = New-Object System.Collections.ArrayList  # the open sections: @{ Indent; Key }
     foreach ($line in Get-Content -LiteralPath $Path) {
         if ($line -match '^\s*(#|$)') { continue }
         if ($line -notmatch '^(\s*)([^:\s#]+)\s*:\s*(.*)$') { Stop-WithError "Cannot read this line of ${Path}: $line" }
-        $indent, $key, $rest = $Matches[1], $Matches[2], $Matches[3]
+        $indent, $key, $rest = $Matches[1].Length, $Matches[2], $Matches[3]
+        # A line closes every open section indented as deeply as it is, or more.
+        while ($sections.Count -gt 0 -and $sections[$sections.Count - 1].Indent -ge $indent) {
+            $sections.RemoveAt($sections.Count - 1)
+        }
+        $name = (@($sections | ForEach-Object { $_.Key }) + $key) -join '.'
         if ($rest -match "^'((?:[^']|'')*)'") {
-            $value = $Matches[1].Replace("''", "'")
+            $values[$name] = $Matches[1].Replace("''", "'")
         } elseif ($rest -match '^"([^"]*)"') {
-            $value = $Matches[1]
+            $values[$name] = $Matches[1]
         } else {
             $value = ($rest -replace '(^|\s+)#.*$', '').Trim()
-            if ($value -in 'null', '~') { $value = '' }  # YAML null: not set
-        }
-        if ($indent -eq '') {
-            if ($value -eq '') { $section = $key; continue }
-            $section = ''
-            $values[$key] = $value
-        } else {
-            $values["$section.$key"] = $value
+            if ($value -eq '') { [void]$sections.Add(@{ Indent = $indent; Key = $key }); continue }
+            $values[$name] = if ($value -in 'null', '~') { '' } else { $value }  # YAML null: not set
         }
     }
     return $values
@@ -399,7 +398,8 @@ if (Set-DraslAddress $baseUrl $ip) {
     Write-Step "Drasl's BaseURL is already $baseUrl"
 }
 
-$authArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $StartAuthScript)
+# The auth scripts get server-config.yaml from here; they do not know where it is.
+$authArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $StartAuthScript, '-ServerConfig', $ServerConfig)
 if ($ipChanged) { $authArgs += $ip }
 Write-Step "Starting the auth server: start-auth-server.ps1 $(if ($ipChanged) { $ip } else { '(no IP: keep certificate and listen IP)' })"
 & powershell.exe @authArgs
@@ -677,7 +677,7 @@ Stop-MinecraftServer
 
 if (-not (Test-Path -LiteralPath $StopAuthScript)) { Stop-WithError "$StopAuthScript does not exist; run src/create_web_server.py" }
 Write-Step 'Stopping the auth server: stop-auth-server.ps1'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StopAuthScript
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StopAuthScript -ServerConfig $ServerConfig
 if ($LASTEXITCODE -ne 0) { Stop-WithError "stop-auth-server.ps1 failed (exit code $LASTEXITCODE)" }
 Write-Step 'Stopped the Minecraft server and the auth server'
 '''

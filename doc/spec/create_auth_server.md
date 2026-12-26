@@ -105,8 +105,9 @@ No other section of `config.yaml` is read.
 | `build/` | Created if missing (`mkdir(parents=True, exist_ok=True)`), on a fresh clone only. | — |
 | `build/drasl/` | Created by `git clone`, or updated by fetch, checkout and clean. | A shallow (depth 1) clone at the tag, in detached HEAD. After an update, ignored and untracked files are removed except `node_modules`. The build adds `node_modules/`, `assets/swagger.json`, the bundled frontend and the binary. |
 | `<authServer>/drasl/` | Created if missing (`parents=True`). | — |
-| `<authServer>/drasl/drasl.exe` (Windows) or `drasl` (other OS) | Overwritten on each run (`shutil.copy2`, so metadata is kept). | The built binary. |
-| `<authServer>/drasl/LICENSE` | Overwritten on each run (`copy2`). | Copied from the clone. |
+| `<authServer>/drasl/drasl.exe` (Windows) or `drasl` (other OS) | Overwritten (`shutil.copy2`, so metadata is kept) unless it is an unchanged copy (same size and modification time). | The built binary. |
+| `<authServer>/drasl/LICENSE` | Overwritten (`copy2`) unless unchanged, as above. | Copied from the clone. |
+| `build/drasl.build.json` | Deleted before a build; written after a successful one (common §7). | `{"key": {"repository", "tag", "commit"}}` |
 | `<authServer>/drasl/assets/`, `view/`, `public/`, `locales/` | Replaced on each run: deleted with `shutil.rmtree` if present, then copied with `shutil.copytree`. | Exact copies of those folders in the clone. |
 | `<authServer>/drasl/config.toml` | Created from `example/config-example.toml` if missing (`copy2`). Rewritten when `auth_server.config` is non-empty. | Described in 6.8. It is written as UTF-8 with `Path.write_text`, which uses platform newlines (CRLF on Windows). It is rewritten even when nothing changed. |
 
@@ -142,13 +143,24 @@ The script never touches anything else in `<authServer>/drasl`. In particular it
    - Set `values = auth.get("config") or {}`. If it is not a dict, raise BuildError.
    - Call `toml_value(key, value)` on every item, to fail early on unsupported types.
    - Return `auth`.
-2. **Find the tools**, in this order: `git`, `go`, `npm`, `node`. The first missing one raises a BuildError.
+2. **Find git.** A missing `git` raises a BuildError. `go`, `npm` and `node` are looked up only
+   when a build is needed (step 3a).
 3. **Resolve the tag** with `resolve_tag(git, repository, auth.get("version"))`.
    - Run `git ls-remote --tags --refs <repository>` in `ROOT_DIR`, with what=`Listing tags`.
    - The tags are, for each output line that contains `refs/tags/`, the text after the last `refs/tags/`. `--refs` leaves out peeled `^{}` entries.
    - If a version is configured (truthy): return it if it is in the tag list, else raise `Tag <configured> does not exist in <repository>`. The check is an exact string match. There is no `v` prefixing and no normalisation.
    - Otherwise, keep the tags that match `re.fullmatch(r"v\d+\.\d+\.\d+", tag)`. Pre-releases such as `v4.0.0-rc1` and other names do not match. If none are left, raise `No release tags (vX.Y.Z) found in <repository>`. Otherwise return the maximum by the numeric key `tuple(int(p) for p in tag[1:].split("."))`, so `v4.10.0 > v4.9.3`.
    - Then log `Drasl <tag>`.
+3a. **Skip an unchanged build** (common §7). The key is `{"repository": <repository>, "tag": <tag>,
+   "commit": remote_commit(git, repository, "tag", tag)}`; the outputs are `BUILD_DIR/<BINARY>`,
+   `LICENSE`, the four artifact folders and `example/config-example.toml`. The state file is
+   `build/drasl.build.json`.
+   - If `is_current`: log
+     `<BUILD_DIR> already holds Drasl <tag> at <first 12 of commit>: no change in the source, skipping the build`
+     and go to step 6.
+   - Otherwise find `go`, `npm`, `node` in that order (the first missing one raises a
+     BuildError), `forget` the state, run steps 4 and 5, set the key's `commit` to `head_commit`
+     of `BUILD_DIR`, and `record` it.
 4. **Check out the source** with `checkout(git, repository, tag)`.
    - **If `build/drasl/.git` exists** (an existing clone):
      1. Run `git fetch --depth 1 origin tag <tag>` in `BUILD_DIR`, with what=`Fetching <tag>`.
@@ -168,7 +180,9 @@ The script never touches anything else in `<authServer>/drasl`. In particular it
    5. If `BUILD_DIR/<BINARY>` does not exist, raise `go build did not produce <BINARY>`.
 6. **Copy the artifacts** with `copy_artifacts()`.
    - Create `OUTPUT_DIR` (`parents=True, exist_ok=True`).
-   - `shutil.copy2` each of `[BINARY, "LICENSE"]` from `BUILD_DIR` to `OUTPUT_DIR`, overwriting.
+   - `shutil.copy2` each of `[BINARY, "LICENSE"]` from `BUILD_DIR` to `OUTPUT_DIR`, overwriting,
+     unless the target is a file with the same size and `st_mtime_ns` (an unchanged copy, since
+     `copy2` keeps the time). So an unchanged `drasl.exe` is not copied over a running Drasl.
    - For each of `assets`, `view`, `public`, `locales`: `rmtree` the target if it exists, then `copytree` it from `BUILD_DIR`.
    - Log `Copied <BINARY>, LICENSE, assets, view, public, locales to <OUTPUT_DIR>`, i.e. `ARTIFACT_FILES + ARTIFACT_DIRS` joined with `", "`.
 7. **Write config.toml** with `apply_config(auth.get("config") or {})` (see 6.8).
@@ -214,9 +228,11 @@ The line for a key is `<key> = <toml_value>`, with exactly one space on each sid
 Re-running is safe and idempotent in outcome.
 
 - The tag is resolved again. With `version: null`, a newer release is picked up automatically.
-- The existing clone is fetched at the tag, force-checked-out and cleaned. `node_modules` is kept, so `npm ci` reinstalls into it.
-- The build runs again in full.
-- The binary and `LICENSE` are overwritten. The four artifact folders are deleted and copied again, so files removed upstream disappear.
+- If the tag still points to the commit recorded in `build/drasl.build.json` and the build outputs
+  are there, nothing is fetched or built (step 3a); `go`, `npm` and `node` are not needed.
+- Otherwise the existing clone is fetched at the tag, force-checked-out and cleaned. `node_modules` is kept, so `npm ci` reinstalls into it, and the build runs again in full.
+- Delete `build/drasl.build.json` to force a rebuild.
+- The binary and `LICENSE` are overwritten unless unchanged. The four artifact folders are deleted and copied again, so files removed upstream disappear.
 - `config.toml` is never replaced. Configured keys are rewritten in place: the first occurrence in the head, which on a second run is the line written on the first run, so no duplicates appear. Keys added by hand and all other content are kept. Removing a key from `auth_server.config` does not remove it from `config.toml`.
 - Drasl's state directory and database are never touched.
 - If `build/drasl` exists but is not a git clone, the run fails until the user deletes it.

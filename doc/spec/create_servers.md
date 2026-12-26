@@ -18,7 +18,7 @@ the auth server folder. With the default `installation.authServer` (`server/auth
    `create_mc_client.py` runs on its own, after this script.
 2. Writes the `subnet`, `webServer` and `mcServer` sections of `<servers>/server-config.yaml`,
    keeping an existing `subnet` and `mcServer.path` value and copying every other section (such as
-   `ica`) unchanged. `mcServer.path` is the Minecraft server's folder, which both generated scripts
+   `certs`) unchanged. `mcServer.path` is the Minecraft server's folder, which both generated scripts
    read at run time.
 3. Generates `<servers>/start-servers.ps1`, which finds this machine's IP in the subnet, points the
    Minecraft server, Drasl and nginx at it, starts the auth server and then runs the Minecraft
@@ -75,8 +75,8 @@ on their own).
 | `webServer.webPort` | int | optional, default `20095` | Not used here, but validated by `web_server_settings` | `int` (not `bool`), `>= 1`, `<= 65535`, differs from `authPort` |
 | `webServer.certValidityYears` | int | optional, default `5` | Not used here, but validated by `web_server_settings` | `int` (not `bool`), `>= 1` |
 
-A missing or `null` `webServer` section or key takes the default. The `ica` section is never read
-from `config.yaml` (ICA paths must never be there).
+A missing or `null` `webServer` section or key takes the default. No `certs` or `ica` section is
+ever read from `config.yaml` (CA paths must never be there).
 
 ### 4.2 Files read
 
@@ -180,15 +180,15 @@ A missing step script makes Python exit with code 2, which is reported the same 
    `webServer` or `mcServer`. So the old header is dropped (replaced), the old `subnet`,
    `webServer` and `mcServer` blocks
    (including any comments or blank lines that follow them up to the next top-level key) are
-   dropped, and every other section, such as `ica`, is copied byte-for-byte, including comments
+   dropped, and every other section, such as `certs`, is copied byte-for-byte, including comments
    and quoting. Duplicated top-level keys are all copied or all dropped by the same rule.
 7. Write the file as `SERVER_CONFIG_HEADER + subnet line + webServer lines + mcServer lines + others`:
 
    ```text
    # Settings for start-servers.ps1 and stop-servers.ps1 (in this folder) and
    # <authServer>/start-auth-server.ps1. create_servers.py writes subnet and mcServer.path (keeping
-   # existing values) and webServer; create_web_server.py adds the ica section with null values if
-   # it is missing. Set the ica paths here: no script overwrites them, and they are not in
+   # existing values) and webServer; create_web_server.py adds the certs section with null values if
+   # it is missing. Set the certs paths here: no script overwrites them, and they are not in
    # src/config.yaml.
    subnet: <network>              # this machine's IP is looked up in this subnet
    webServer:
@@ -202,7 +202,7 @@ A missing step script makes Python exit with code 2, which is reported the same 
    (two-space indent) is followed by 13 spaces before `#`; `  path: {quoted_path}` (two-space
    indent) is followed by 2 spaces before `#`. `<network>` is `str()` of the `ip_network` object
    (e.g. `192.168.1.0/24`). With the defaults the path line is `  path: 'mc'  # ...`. The format is
-   deliberately simple (two levels, `key: value`, unquoted except `path`, which is single-quoted so
+   deliberately simple (`key: value` nested by indentation, unquoted except `path`, which is single-quoted so
    any path reads back unchanged) because the PowerShell scripts parse it without a YAML library
    (§7). The servers folder is expected to exist (with the defaults `server/`, which is in the
    repo; `create_web_server.py` creates `<authServer>` inside it).
@@ -270,7 +270,7 @@ After those, both contain the shared functions (`SERVER_CONFIG_FUNCTIONS`, inser
 `@@SERVER_CONFIG_FUNCTIONS@@`):
 
 **`Read-ServerConfig([string]$Path)`** reads `server-config.yaml` into a hashtable with keys like
-`subnet`, `webServer.authPort`, `mcServer.path`, `ica.key`:
+`subnet`, `webServer.authPort`, `mcServer.path`, `certs.ica.key`:
 
 - Read lines with `Get-Content -LiteralPath`. Skip lines matching `^\s*(#|$)` (comments, blank).
 - Every other line must match `^(\s*)([^:\s#]+)\s*:\s*(.*)$` (indent, key, rest), else
@@ -280,9 +280,13 @@ After those, both contain the shared functions (`SERVER_CONFIG_FUNCTIONS`, inser
   `(^|\s+)#.*$` removed (a `#` at the start or after whitespace starts a comment), trimmed, and
   `null` or `~` (PowerShell `-in`, case-insensitive) becomes `''`. Text after a closing quote is
   ignored (so the comment after `path: '...'` is dropped, and backslashes in it are kept).
-- Unindented key: if the value is `''`, it starts section `<key>` (nothing stored); otherwise
-  the section is reset to `''` and `values[key] = value`.
-- Indented key (any amount of indentation, one level only): `values["<section>.<key>"] = value`.
+- Nesting follows indentation (the count of leading whitespace characters). A list of open
+  sections, each with its indent and key, is kept. Before a line is handled, every open section
+  indented as deeply as the line or more is closed. The line's name is the open sections' keys
+  and its own key, joined with `.`.
+- A plain value that is empty (after the comment is removed) opens a section `<key>` and stores
+  nothing. Any other value is stored as `values[<name>]`, so a quoted `''` or a plain `null` is
+  stored as `''`.
 
 **`Get-McDir($Config)`** returns the Minecraft server folder as a full path:
 
@@ -402,8 +406,9 @@ Steps, in order:
      and wait up to 10 s (`WaitForExit(10000)`). `start-auth-server.ps1` (next step) starts it again.
    - If not changed: log `Drasl's BaseURL is already <baseUrl>`.
 
-7. **Start the auth server.** Arguments `-NoProfile -ExecutionPolicy Bypass -File <StartAuthScript>`,
-   plus `<ip>` as the last argument only if `$ipChanged`. Log
+7. **Start the auth server.** Arguments `-NoProfile -ExecutionPolicy Bypass -File <StartAuthScript>
+   -ServerConfig <ServerConfig>` (the full path of this script's `server-config.yaml`: the auth
+   scripts do not know where it is), plus `<ip>` as the last argument only if `$ipChanged`. Log
    `Starting the auth server: start-auth-server.ps1 <ip>` or
    `Starting the auth server: start-auth-server.ps1 (no IP: keep certificate and listen IP)`.
    Run `& powershell.exe @authArgs` (a child Windows PowerShell). With an IP, that script issues a
@@ -541,8 +546,8 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
 **Step 2 — stop the auth server.** If `$StopAuthScript` does not exist:
 `Stop-WithError "<StopAuthScript> does not exist; run src/create_web_server.py"`. Log
 `Stopping the auth server: stop-auth-server.ps1`, run
-`& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StopAuthScript` (it stops nginx, then
-Drasl), and if `$LASTEXITCODE -ne 0`:
+`& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StopAuthScript -ServerConfig $ServerConfig`
+(it stops nginx, then Drasl; it takes the path as the start script does, but does not read it), and if `$LASTEXITCODE -ne 0`:
 `Stop-WithError "stop-auth-server.ps1 failed (exit code <code>)"`. Finally log
 `Stopped the Minecraft server and the auth server`. Exit code `0` on success.
 
@@ -554,7 +559,7 @@ Drasl), and if `$LASTEXITCODE -ne 0`:
   existing non-empty `mcServer.path` is kept as it is (re-written single-quoted), so changing
   `installation.server` later does not move it: edit `mcServer.path` (or remove it, to get the new
   default) as well; `webServer` is rewritten from `config.yaml`; the header is replaced; every
-  other section (`ica`) is kept byte-for-byte. Comments a user adds inside or after the
+  other section (`certs`) is kept byte-for-byte. Comments a user adds inside or after the
   `subnet`/`webServer`/`mcServer` blocks, or in the header, are lost.
 - Changing `mcServer.path` by hand takes effect at the next `start-servers.ps1` or
   `stop-servers.ps1` run; no regeneration is needed.
@@ -622,10 +627,10 @@ Drasl), and if `$LASTEXITCODE -ne 0`:
 
 ## 10. Constraints and invariants
 
-- The `ica` section of `server-config.yaml` is never read or interpreted by `create_servers.py`
-  and is copied unchanged; ICA paths are never written by this script, never put in
+- The `certs` section of `server-config.yaml` is never read or interpreted by `create_servers.py`
+  and is copied unchanged; CA paths are never written by this script, never put in
   `src/config.yaml`, and never hardcoded in the templates. Only `start-auth-server.ps1` reads them.
-- `create_servers.py` does not read `ica` from `config.yaml` either, and never accepts the EULA
+- `create_servers.py` does not read `certs` or `ica` from `config.yaml` either, and never accepts the EULA
   (that is `create_mc_server.py`, from `minecraft.eula`).
 - No versions are hardcoded; the step scripts read them from `src/config.yaml`.
 - Java must already trust the CA that signed the auth server's certificate (root CA or ICA, e.g.
@@ -656,8 +661,8 @@ Drasl), and if `$LASTEXITCODE -ne 0`:
   - Regex replacement text with `$` escaped as `$$`; `-LiteralPath` for every path; `${subnet}:`
     and `$($urlHost):` so a following colon is not parsed as a scope/drive qualifier.
   - No PowerShell 7-only syntax (`&&`, `?:`, `??`).
-- The `server-config.yaml` format stays two-level `key: value` so it can be parsed without a YAML
-  library.
+- The `server-config.yaml` format stays simple `key: value` lines, nested by indentation, so it
+  can be parsed without a YAML library.
 
 ## 11. Acceptance checks
 
@@ -671,10 +676,10 @@ Drasl), and if `$LASTEXITCODE -ne 0`:
 3. With no `server-config.yaml`, the written file starts with the five header lines, then
    `subnet: 192.168.1.0/24 ...`, `webServer:`, `  authPort: 20085 ...`, `mcServer:`,
    `  path: 'mc'  # ...` (with default config), and the log line ends
-   `mcServer.path (mc) to <SERVER_CONFIG>`. (`create_web_server.py` will normally have added `ica`
+   `mcServer.path (mc) to <SERVER_CONFIG>`. (`create_web_server.py` will normally have added `certs`
    first, which then follows.)
-4. With `subnet: 10.0.0.5/8` and an `ica` section with comments and quoted values, a re-run writes
-   `subnet: 10.0.0.0/8` and the `ica` block byte-identical, after `webServer`.
+4. With `subnet: 10.0.0.5/8` and a `certs` section with comments and quoted values, a re-run writes
+   `subnet: 10.0.0.0/8` and the `certs` block byte-identical, after `webServer`.
 5. `subnet: nonsense` → `ERROR: subnet 'nonsense' in ...server-config.yaml is not a subnet like 192.168.1.0/24`, exit 1.
 6. Changing `webServer.authPort` in `config.yaml` and re-running updates `authPort` in
    `server-config.yaml`.

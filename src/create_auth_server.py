@@ -7,6 +7,9 @@ Steps:
   2. Clone the repository at that tag into build/drasl (or update an existing clone).
   3. Build it with the go, npm and node on PATH (cgo also needs gcc, for SQLite):
        npm ci -> swag (swagger.json) -> node esbuild.config.js -> go build
+     Steps 2 and 3 are skipped when build/drasl already holds a build of the same repository, tag
+     and commit (recorded in build/drasl.build.json; see build_state.py). Delete that file to
+     force a rebuild.
   4. Copy the binary, LICENSE and the assets, view, public and locales folders
      into <authServer>/drasl.
   5. Create <authServer>/drasl/config.toml from Drasl's example if it is missing,
@@ -16,7 +19,8 @@ Start Drasl from <authServer>/drasl, since DataDirectory and StateDirectory are 
   cd server/auth-server/drasl
   .\\drasl.exe -config config.toml
 
-Re-running is safe: config.toml and Drasl's state are kept; build output is replaced.
+Re-running is safe: config.toml and Drasl's state are kept; build output is replaced, or kept
+when the source has not changed.
 
 Usage:
   D:\\develop\\py-envs\\mc\\python.exe src/create_auth_server.py
@@ -34,10 +38,12 @@ from pathlib import Path
 
 import yaml
 
+import build_state
 from installation import BUILD_DIR as BUILD_ROOT
 from installation import CONFIG_PATH, ROOT_DIR, installation_dirs
 
 BUILD_DIR = BUILD_ROOT / "drasl"
+STATE_FILE = BUILD_ROOT / "drasl.build.json"  # what build/drasl was last built from
 # Set from installation.authServer in config.yaml by load_config().
 OUTPUT_DIR = Path()
 
@@ -157,10 +163,20 @@ def build(go: str, npm: str, node: str) -> None:
         raise BuildError(f"go build did not produce {BINARY}")
 
 
+def _same_file(source: Path, target: Path) -> bool:
+    """True if target is an unchanged copy of source (copy2 keeps the modification time)."""
+    if not target.is_file():
+        return False
+    a, b = source.stat(), target.stat()
+    return a.st_size == b.st_size and a.st_mtime_ns == b.st_mtime_ns
+
+
 def copy_artifacts() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     for name in [BINARY, *ARTIFACT_FILES]:
-        shutil.copy2(BUILD_DIR / name, OUTPUT_DIR / name)
+        # An unchanged drasl.exe is not copied again, so a running Drasl does not block a re-run.
+        if not _same_file(BUILD_DIR / name, OUTPUT_DIR / name):
+            shutil.copy2(BUILD_DIR / name, OUTPUT_DIR / name)
     for name in ARTIFACT_DIRS:
         target = OUTPUT_DIR / name
         if target.exists():
@@ -233,14 +249,27 @@ def main() -> int:
     try:
         auth = load_config()
         git = require_tool("git")
-        go = require_tool("go")
-        npm = require_tool("npm")
-        node = require_tool("node")
 
         tag = resolve_tag(git, auth["repository"], auth.get("version"))
         log(f"Drasl {tag}")
-        checkout(git, auth["repository"], tag)
-        build(go, npm, node)
+        key = {
+            "repository": auth["repository"],
+            "tag": tag,
+            "commit": build_state.remote_commit(git, auth["repository"], "tag", tag),
+        }
+        outputs = [BUILD_DIR / name for name in [BINARY, *ARTIFACT_FILES, *ARTIFACT_DIRS]]
+        outputs.append(BUILD_DIR / "example" / "config-example.toml")  # for a new config.toml
+        if build_state.is_current(STATE_FILE, key, outputs):
+            log(f"{BUILD_DIR} already holds Drasl {tag} at {key['commit'][:12]}: no change in the source, skipping the build")
+        else:
+            go = require_tool("go")
+            npm = require_tool("npm")
+            node = require_tool("node")
+            build_state.forget(STATE_FILE)
+            checkout(git, auth["repository"], tag)
+            build(go, npm, node)
+            key["commit"] = build_state.head_commit(git, BUILD_DIR)  # what was actually built
+            build_state.record(STATE_FILE, key)
         copy_artifacts()
         apply_config(auth.get("config") or {})
     except BuildError as error:

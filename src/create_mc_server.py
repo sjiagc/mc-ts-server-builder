@@ -3,7 +3,8 @@
 Steps:
   1. Resolve the NeoForge version (latest stable for the Minecraft version if not set).
   2. Check that the java on PATH meets the Minecraft version's requirement.
-  3. Download the NeoForge installer into the server folder and install the server there.
+  3. Install the NeoForge server with its installer, kept in build/ and downloaded
+     only when it is not there or its SHA-256 does not match the one NeoForge's Maven publishes.
   4. Run the server once to generate eula.txt.
   5. Accept the EULA (only if minecraft.eula is true in config.yaml).
   6. Write minecraft.server.properties from config.yaml into server.properties.
@@ -33,7 +34,7 @@ from pathlib import Path
 
 import yaml
 
-from installation import CONFIG_PATH, installation_dirs
+from installation import BUILD_DIR, CONFIG_PATH, installation_dirs
 
 # Set from installation.server in config.yaml by configure().
 SERVER_DIR = Path()
@@ -164,21 +165,46 @@ def args_file(neoforge_version: str) -> Path:
     return SERVER_DIR / "libraries" / "net" / "neoforged" / "neoforge" / neoforge_version / name
 
 
+def neoforge_installer(neoforge_version: str) -> Path:
+    """The NeoForge installer in build/, downloaded unless it is there with the published SHA-256."""
+    name = f"neoforge-{neoforge_version}-installer.jar"
+    installer = BUILD_DIR / name
+    url = f"{NEOFORGE_MAVEN}/{neoforge_version}/{name}"
+    with _open(url + ".sha256") as response:
+        expected = response.read().decode("ascii").split()[0].lower()
+
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    old = SERVER_DIR / name  # where earlier versions of this script downloaded it
+    if old.exists() and not installer.exists():
+        shutil.move(old, installer)
+
+    if installer.exists() and _sha256(installer) == expected:
+        log(f"Using the NeoForge installer in {installer}")
+        return installer
+
+    log(f"Downloading {url}")
+    tmp = installer.with_name(name + ".download")
+    download(url, tmp)
+    actual = _sha256(tmp)
+    if actual != expected:
+        tmp.unlink()
+        raise BuildError(f"{name} has SHA-256 {actual}, expected {expected}")
+    tmp.replace(installer)
+    log(f"Saved {installer} (SHA-256 verified)")
+    return installer
+
+
 def install_neoforge(java: str, neoforge_version: str) -> None:
     if args_file(neoforge_version).exists():
         log(f"NeoForge {neoforge_version} is already installed in {SERVER_DIR}")
         return
 
     SERVER_DIR.mkdir(parents=True, exist_ok=True)
-    installer = SERVER_DIR / f"neoforge-{neoforge_version}-installer.jar"
-    if not installer.exists():
-        url = f"{NEOFORGE_MAVEN}/{neoforge_version}/{installer.name}"
-        log(f"Downloading {url}")
-        download(url, installer)
+    installer = neoforge_installer(neoforge_version)
 
     log("Running the NeoForge installer (this downloads Minecraft and its libraries)")
     result = subprocess.run(
-        [java, "-jar", installer.name, "--install-server", "."],
+        [java, "-jar", str(installer), "--install-server", "."],
         cwd=SERVER_DIR,
         stdin=subprocess.DEVNULL,
     )

@@ -10,12 +10,16 @@
   - `webServer.webPort` (default 20095): static files from `<authServer>/www`, with directory listing.
 - It generates two PowerShell scripts in `<authServer>`:
   - `start-auth-server.ps1`: with an IP, issues a server key and certificate signed by the user's
-    intermediate CA (ICA) and sets the nginx listen IP. Then it starts Drasl and nginx and checks
-    both ports.
+    intermediate CA (ICA) and sets the nginx listen IP. On every start it publishes the root CA
+    and ICA certificates in `<authServer>/www/cert` and writes `<authServer>/www/intro.html`, a
+    guide for players with that IP's URLs. Then it starts Drasl and nginx and checks both ports.
   - `stop-auth-server.ps1`: stops nginx, then Drasl.
-- It adds an `ica` section with null values to `server-config.yaml` if that section is
-  missing. That file is next to `<authServer>`, in its parent folder (default
-  `server/server-config.yaml`). The user fills in the ICA paths there by hand.
+- It copies `src/intro.template.html` to `<authServer>/intro.template.html`, which the start
+  script fills in.
+- It adds a `certs` section with null values to `server-config.yaml` if that section is
+  missing, and moves a top-level `ica` section (the earlier layout) into it. That file is next to
+  `<authServer>`, in its parent folder (default `server/server-config.yaml`). The user fills in the
+  CA paths there by hand.
 
 `<authServer>` is `installation.authServer` from `src/config.yaml` (default `server/auth-server`,
 resolved against the repo root).
@@ -41,9 +45,12 @@ D:\develop\py-envs\mc\python.exe src/create_web_server.py
 The generated scripts are run like this:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File server\auth-server\start-auth-server.ps1 [<IP>]
-powershell -ExecutionPolicy Bypass -File server\auth-server\stop-auth-server.ps1
+powershell -ExecutionPolicy Bypass -File server\auth-server\start-auth-server.ps1 -ServerConfig <path> [<IP>]
+powershell -ExecutionPolicy Bypass -File server\auth-server\stop-auth-server.ps1 [-ServerConfig <path>]
 ```
+
+`start-servers.ps1` and `stop-servers.ps1` call them this way, with the full path of their own
+`server-config.yaml`. The auth scripts do not know where that file is: the caller passes it.
 
 ## 3. Dependencies
 
@@ -109,6 +116,8 @@ The script loads the file with `yaml.safe_load`. An empty file counts as `{}`.
 | `webServer.webPort` | int | default `20095` | HTTPS port of the web content server | int, not bool, ≥ 1, ≤ 65535, ≠ `authPort` |
 | `webServer.certValidityYears` | int | default `5` | Validity of the generated server certificate, in years. The start script caps it at the ICA's expiry. | int, not bool, ≥ 1 |
 | `auth_server.config.ListenAddress` | string `host:port` | **required** | Where Drasl listens; the nginx upstream | must be set; split at the last `:`; the port must be all digits |
+| `minecraft.server.properties.motd` | string | default `Minecraft` (missing, null or empty) | The server's name in `intro.html` | none |
+| `minecraft.server.properties.server-port` | int | default `25565` (missing or null) | The game port in `intro.html` | int, not bool, 1–65535 |
 
 Other rules:
 
@@ -119,8 +128,8 @@ Other rules:
   the host is `""`, `0.0.0.0`, `[::]` or `::`, it becomes `127.0.0.1`, because Drasl listening on
   every interface is still reached locally. Any other host is kept as written; an IPv6 host keeps
   its brackets. The upstream string is `host:port`.
-- The script reads no other keys. The `ica` section of `config.yaml`, if any, is ignored: ICA paths
-  never belong in `config.yaml`.
+- The script reads no other keys. A `certs` or `ica` section of `config.yaml`, if any, is ignored:
+  CA paths never belong in `config.yaml`.
 
 ### 4.2 Files read
 
@@ -130,7 +139,8 @@ Other rules:
 | `<authServer>/nginx/nginx.exe` | runs `-v` to get the installed version, if the file exists |
 | `build/nginx-<version>.zip` | reused if it is already there; otherwise downloaded |
 | `<authServer>/nginx/conf/nginx.conf` | the current listen host, read before nginx is installed or updated |
-| `<authServer>/../server-config.yaml` | checked for a top-level `ica` key; its values are never read |
+| `src/intro.template.html` | copied as it is to `<authServer>/intro.template.html` |
+| `<authServer>/../server-config.yaml` | checked for a top-level `certs` key. Only when there is none and there is a top-level `ica` block are that block's values read, to move them (§6, step 12) |
 
 ### 4.3 Environment
 
@@ -152,13 +162,16 @@ Other rules:
 | `<authServer>/www/` | created if it is missing |
 | `<authServer>/stop-auth-server.ps1` | written: UTF-8 **with BOM**, CRLF |
 | `<authServer>/start-auth-server.ps1` | written: UTF-8 **with BOM**, CRLF |
-| `<authServer>/../server-config.yaml` | the `ica` section is appended (with the header if the file is empty or missing) only if there is no `ica` section; UTF-8, no BOM, platform newlines |
+| `<authServer>/intro.template.html` | copied from `src/intro.template.html` (`shutil.copyfile`) |
+| `<authServer>/../server-config.yaml` | the `certs` section is appended (with the header if the file is empty or missing) if there is no `certs` and no `ica` section; a top-level `ica` section is replaced by a `certs` section in its place; otherwise unchanged. UTF-8, no BOM, platform newlines |
 | `server/start-auth-server.ps1`, `server/stop-auth-server.ps1` | deleted if they exist (an old location), unless they are the current script paths |
 
 At run time, the generated start script writes:
 
 - `<authServer>/nginx/certs/server.key` and `server.crt`
 - `<authServer>/nginx/conf/nginx.conf`: the listen and `server_name` lines only
+- `<authServer>/www/cert/root-ca.crt` and `ica.crt` (PEM, certificate only), on every start
+- `<authServer>/www/intro.html`, on every start
 - `<authServer>/drasl/logs/drasl.out.log` and `drasl.err.log`
 - a temporary folder `%TEMP%\start-auth-server-<guid N>`, removed afterwards
 
@@ -254,14 +267,21 @@ nginx writes `logs/` itself.
        | `@@CERT_VALIDITY_YEARS@@` | `str(certValidityYears)` | `$CertValidityYears = …` |
        | `@@DRASL_HOST@@` | the upstream host | `$DraslHost = '…'` |
        | `@@DRASL_PORT@@` | the upstream port | `$DraslPort = …` |
-       | `@@SERVER_CONFIG_REL@@` | `windows_relative(SERVER_CONFIG, START_SCRIPT.parent)`, by default `..\server-config.yaml` | the help text, and `$ServerConfig = …Join-Path $ServerDir '…'` |
+       | `@@SERVER_NAME@@` | `minecraft.server.properties.motd` (§4.1) | `$ServerName = '…'` |
+       | `@@MC_PORT@@` | `str(server-port)` (§4.1) | `$McPort = …` |
+
+       The two `minecraft.server.properties` values are read and validated by `intro_settings`;
+       an invalid port raises `minecraft.server.properties.server-port <value> is not a valid port`.
     4. If any `@@\w+@@` is left, raise
        `Unfilled placeholders in the start script template: [<list>]`.
     5. Write the file with UTF-8 with BOM and CRLF, and log `Wrote <path>`. If openssl was not
        found, also log
        `  openssl was not found: install it and re-run before using the script`.
        This is a warning only.
-11. **Ensure the ica section** in `SERVER_CONFIG`:
+11. **Copy the intro template:** `shutil.copyfile(src/intro.template.html, <authServer>/intro.template.html)`,
+    then log `Wrote <path>`. The start script fills it in (§7.2, step 6); the template's
+    placeholders are listed there.
+12. **Ensure the certs section** in `SERVER_CONFIG`:
     1. Read the file (UTF-8), or use `""` if it does not exist.
     2. **Split it into blocks.** Go through the lines, keeping their line endings. A line starts a
        new block if `re.match(r"([^\s#:'\"][^:]*):", line)` matches at the start of the line. That
@@ -270,36 +290,48 @@ nginx writes `logs/` itself.
        first key line (header comments) form a block with key `None`. Indented lines, comments and
        blank lines belong to the current block. Joining all the blocks gives back the original
        text exactly.
-    3. If any block key equals `ica`, log `<path> has an ica section; keeping it` and stop. The
+    3. If any block key equals `certs`, log `<path> has a certs section; keeping it` and stop. The
        section's values are never read, changed or checked.
-    4. Otherwise:
+    4. Otherwise, if a block key equals `ica` (the layout before `certs`): parse that block with
+       `yaml.safe_load` and take `ica.rootCert`, `ica.key`, `ica.keyPasswordDpapiFile` and
+       `ica.cert` (missing ones are null). Replace the block, in place, with the certs section
+       holding those values (`rootCert` becomes `certs.rca.cert`). Its comments are not kept. Write
+       the file and log
+       `Moved the ica section of <path> to certs.ica, keeping its values; set the root CA certificate's path in certs.rca.cert`.
+    5. Otherwise:
        - if the text is blank (empty or only whitespace), replace it with the header;
-       - then set `text = text.rstrip("\n") + "\n" + ICA_SECTION`;
+       - then set `text = text.rstrip("\n") + "\n" + <certs section with nulls>`;
        - create the parent folder, write the file and log
-         `Added an ica section with null values to <path>: set the ICA paths there`.
+         `Added a certs section with null values to <path>: set the CA paths there`.
 
        The header is:
 
        ```
        # Settings for start-servers.ps1 and stop-servers.ps1 (in this folder) and
        # <authServer>/start-auth-server.ps1. create_servers.py writes subnet and mcServer.path (keeping
-       # existing values) and webServer; create_web_server.py adds the ica section with null values if
-       # it is missing. Set the ica paths here: no script overwrites them, and they are not in
+       # existing values) and webServer; create_web_server.py adds the certs section with null values if
+       # it is missing. Set the certs paths here: no script overwrites them, and they are not in
        # src/config.yaml.
        ```
 
-       `ICA_SECTION` is:
+       The certs section (`certs_section`) is built from `CERTS_SECTION_LINES`. Each line is the
+       indent, the key, `:`, and for the four value lines a space and the value, padded with
+       `ljust(32)`, then ` # <comment>`. A value is `null` when it is `None` or blank, otherwise it
+       is single-quoted with `'` doubled. With nulls it is:
 
        ```yaml
-       ica:                         # read by start-auth-server.ps1 when it issues the server certificate
-         key: null                  # ICA private key (PEM); relative paths are relative to <authServer>
-         keyPasswordDpapiFile: null # the key's password, encrypted with Windows DPAPI
-         cert: null                 # ICA certificate (PEM)
+       certs:                           # read by start-auth-server.ps1; relative paths are relative to <authServer>
+         rca:                           # your root CA
+           cert: null                   # its certificate (PEM or DER); published as www/cert/root-ca.crt
+         ica:                           # the intermediate CA that signs the server certificate
+           key: null                    # its private key (PEM)
+           keyPasswordDpapiFile: null   # the key's password, encrypted with Windows DPAPI
+           cert: null                   # its certificate (PEM); also published as www/cert/ica.crt
        ```
-12. **Delete the old scripts.** For each path in `OLD_SCRIPTS`: if it exists and is neither
+13. **Delete the old scripts.** For each path in `OLD_SCRIPTS`: if it exists and is neither
     `START_SCRIPT` nor `STOP_SCRIPT` (that can happen when `authServer` is set to `server`), delete
     it and log `Removed <old> (now in <AUTH_DIR>)`.
-13. Log the closing lines and return 0:
+14. Log the closing lines and return 0:
     - `Done. Start with: powershell -ExecutionPolicy Bypass -File <START_SCRIPT> <IP>`
     - `      Stop with:  powershell -ExecutionPolicy Bypass -File <STOP_SCRIPT>`
 
@@ -400,15 +432,15 @@ Key points:
 ### 7.2 start-auth-server.ps1
 
 **Header:** a first line `# Generated by src/create_web_server.py. Changes here are overwritten.`
-It is followed by comment-based help (`.SYNOPSIS`, `.DESCRIPTION`, `.PARAMETER ListenIp`, two
-`.EXAMPLE`s) that describes the steps below. The help text mentions `@@SERVER_CONFIG_REL@@`,
+It is followed by comment-based help (`.SYNOPSIS`, `.DESCRIPTION`, `.PARAMETER ListenIp`,
+`.PARAMETER ServerConfig`, two `.EXAMPLE`s) that describes the steps below. The help text mentions
 `@@AUTH_PORT@@` and `@@WEB_PORT@@`.
 
 **Parameters:**
 
 ```powershell
 [CmdletBinding()]
-param([Parameter(Position = 0)][string]$ListenIp = '')
+param([Parameter(Position = 0)][string]$ListenIp = '', [string]$ServerConfig = '')
 ```
 
 **Prologue:** `Set-StrictMode -Version Latest`, then `$ErrorActionPreference = 'Stop'`.
@@ -418,19 +450,27 @@ param([Parameter(Position = 0)][string]$ListenIp = '')
 - `$OpenSsl = '<path>'`
 - `$AuthPort = <n>`, `$WebPort = <n>`, `$CertValidityYears = <n>`
 - `$DraslHost = '<host>'`, `$DraslPort = <n>`
+- `$ServerName = '<motd>'`, `$McPort = <n>`
 
 **Paths** (`$ServerDir = $PSScriptRoot`):
 
-- `$ServerConfig = [IO.Path]::GetFullPath((Join-Path $ServerDir '<SERVER_CONFIG_REL>'))`
 - `$NginxDir = nginx`, `$NginxExe = nginx\nginx.exe`, `$NginxConf = nginx\conf\nginx.conf`
 - `$CertsDir = nginx\certs`, `$ServerKey = certs\server.key`, `$ServerCert = certs\server.crt`
 - `$DraslDir = drasl`, `$DraslExe = drasl\drasl.exe`, `$DraslLogDir = drasl\logs`
+- `$WwwDir = www`, `$WwwCertDir = www\cert`, `$IntroTemplate = intro.template.html`,
+  `$IntroPage = www\intro.html`
 
 **Helper functions:**
 
 - `Write-Step $m` → `Write-Host "[start-auth-server] $m"`.
 - `Stop-WithError $m` → `Write-Host "[start-auth-server] ERROR: $m" -ForegroundColor Red`, then
   `exit 1`.
+- `Write-Warn $m` → `Write-Host "[start-auth-server] WARNING: $m" -ForegroundColor Yellow`.
+- `Resolve-ConfigPath $Value` resolves a path from `server-config.yaml`:
+  1. `[Environment]::ExpandEnvironmentVariables` (expands `%VAR%`).
+  2. If the path is not rooted, join it to `$ServerDir` (the `<authServer>` folder, the
+     script's own folder).
+  3. `GetFullPath`.
 - `Invoke-Native $What $Exe $Arguments` runs a native command:
   1. Temporarily set `$ErrorActionPreference = 'Continue'`.
   2. Run `& $Exe @Arguments 2>&1 | ForEach-Object { "$_" }`, so stderr becomes strings and does
@@ -465,13 +505,16 @@ param([Parameter(Position = 0)][string]$ListenIp = '')
       becomes `''`.
 
     Text after a closing quote is ignored.
-  - An unindented key with an empty value starts a section (`$section = key`).
-  - An unindented key with a value is stored as `values[key]` and resets the section to `''`.
-  - An indented key is stored as `values["<section>.<key>"]`. Only one nesting level is
-    supported; deeper indentation is still treated as one level.
-  - The result has keys like `subnet`, `webServer.authPort`, `ica.key`.
+  - **Nesting** follows indentation (the number of leading whitespace characters). A list of
+    open sections is kept, each with its indent and key. Before a line is handled, every open
+    section indented as deeply as the line or more is closed. The line's name is the open
+    sections' keys and its own key, joined with `.`.
+  - A key with nothing after it (once a plain value's comment is removed) opens a section and
+    stores nothing. A quoted empty value (`''`) is a value, not a section.
+  - Any other key is stored as `values[<name>]`.
+  - The result has keys like `subnet`, `webServer.authPort`, `certs.ica.key`, `certs.rca.cert`.
 - `Get-IcaKeyPassword $File` reads the ICA key's password from the DPAPI file:
-  1. If the file does not exist, fail with `"ica.keyPasswordDpapiFile <File> does not exist"`.
+  1. If the file does not exist, fail with `"certs.ica.keyPasswordDpapiFile <File> does not exist"`.
   2. Read it with `Get-Content -Raw`. If the text is non-empty, try
      `ConvertTo-SecureString -String $text.Trim()` (the format written by
      `ConvertFrom-SecureString`, DPAPI for the current user). On success, return the plain
@@ -482,10 +525,17 @@ param([Parameter(Position = 0)][string]$ListenIp = '')
      3. Decode the result as UTF-8 and trim trailing CR/LF.
   4. If that fails too, fail with:
      `"Could not decrypt <File> with DPAPI as <USERNAME>. It must be created by this user, as ConvertFrom-SecureString text or a raw DPAPI blob."`
-- `Test-Https $Address $Port $Thumbprint` is defined just before the checks; see step 7.
+- `Test-Https $Address $Port $Thumbprint` is defined just before the checks; see step 9.
+- `ConvertTo-HtmlText`, `Get-UrlPath` and `Format-LinkList` are defined in step 6.
 
 **Steps, in order:**
 
+0. **server-config.yaml.** If `$ServerConfig` is empty or blank, fail with
+   `'Pass the path of server-config.yaml with -ServerConfig (start-servers.ps1 does)'`. A relative
+   path is joined to the current folder (`(Get-Location).Path`), as for any command-line path, then
+   made full with `GetFullPath`. If it is not an existing file, fail with
+   `"<ServerConfig> does not exist; run src/create_servers.py"`. Relative paths *inside* the file
+   still resolve against `$ServerDir` (`Resolve-ConfigPath`).
 1. **Required files.** For each of `$NginxExe`, `$NginxConf` and `$DraslExe`: if it is missing,
    fail with `"<path> does not exist"`.
 2. **Listen IP.**
@@ -509,19 +559,12 @@ param([Parameter(Position = 0)][string]$ListenIp = '')
    - **With an IP:**
      1. If `$OpenSsl` is empty, fail with
         `'openssl was not found when create_web_server.py generated this script'`.
-     2. If `$ServerConfig` is missing, fail with
-        `"<ServerConfig> does not exist; run src/create_servers.py"`.
+     2. (`$ServerConfig` was checked in step 0.)
      3. Parse it with `Read-ServerConfig` into `$configValues`. The name is deliberately not
         `$serverConfig`; see §10.
-     4. For each of `ica.key`, `ica.keyPasswordDpapiFile` and `ica.cert`: if it is missing or
-        empty, fail with `"<key> is not set in <ServerConfig>; set the ICA paths there"`.
-     5. Resolve each path:
-        1. `[Environment]::ExpandEnvironmentVariables` (expands `%VAR%`).
-        2. If the path is not rooted, join it to `$ServerDir` (the `<authServer>` folder, the
-           script's own folder).
-        3. `GetFullPath`.
-
-        Then check that each ICA file and `$OpenSsl` exist; if one is missing, fail with
+     4. For each of `certs.ica.key`, `certs.ica.keyPasswordDpapiFile` and `certs.ica.cert`: if it
+        is missing or empty, fail with `"<key> is not set in <ServerConfig>; set the certs paths there"`.
+     5. Resolve each path with `Resolve-ConfigPath`. Then check that each ICA file and `$OpenSsl` exist; if one is missing, fail with
         `"<path> does not exist"`.
      6. Log `Generating server.key and server.crt for <ipText>, signed by <IcaCert>`.
      7. Create the work folder `%TEMP%\start-auth-server-<Guid.ToString('N')>`. It is removed in a
@@ -594,7 +637,72 @@ param([Parameter(Position = 0)][string]$ListenIp = '')
    4. Write the file back, UTF-8 without BOM.
 
    Then, always, log `nginx listens on <listenHost>:<AuthPort> (Drasl) and <listenHost>:<WebPort> (web content)`.
-6. **Drasl:**
+6. **Web content**, on every start, with or without an IP:
+   1. **Published host:** `$pageHost` is `$checkIp` (the listen IP, or the loopback address for
+      a wildcard), in brackets for IPv6. `$authUrl = https://<pageHost>:<AuthPort>`,
+      `$webUrl = https://<pageHost>:<WebPort>`.
+   2. **Certificates.** Create `www\cert`. Parse `$ServerConfig` with `Read-ServerConfig` into
+      `$publishValues`. For each pair
+      (`certs.rca.cert`, `root-ca.crt`) and (`certs.ica.cert`, `ica.crt`):
+      - If the key is missing or empty, warn
+        `<key> is not set in <ServerConfig>, so www\cert\<file> is not published` and go on.
+      - Resolve it with `Resolve-ConfigPath`. If the file does not exist, or
+        `X509Certificate2 <path>` throws, warn
+        `<key> (<path>) is not a readable certificate: <base exception message>` and go on. A file
+        that holds only a key is refused this way.
+      - Otherwise write `www\cert\<file>` (UTF-8, no BOM, LF): `-----BEGIN CERTIFICATE-----`, the
+        Base64 of `RawData` in 64-character lines, `-----END CERTIFICATE-----`. Only the
+        certificate is exported, never a key, whatever else the source file holds; for a file with
+        several certificates, the first. Log `Published <key> as <target> (<Subject>)`.
+
+      When a warning is given and `www\cert\<file>` exists, the warning ends with
+      `; keeping the <file> already in <WwwCertDir>` and the file is left as it is. A failure
+      here never stops the script.
+   3. **Helpers:** `ConvertTo-HtmlText` is `WebUtility.HtmlEncode`. `Get-UrlPath` joins path
+      segments with `/`, each through `Uri.EscapeDataString`. `Format-LinkList $Links $Empty`
+      returns `<ul>` with one `<li><a href="<url>"><text></a></li>` per link (both HTML-encoded), or
+      `<p class="muted"><Empty></p>` when there are none (`''` when `$Empty` is `''`).
+   4. **intro.html.** If `$IntroTemplate` is missing, warn
+      `<template> does not exist, so <page> is not written; re-run create_web_server.py` and go on.
+      Otherwise collect, each sorted by name:
+      - **certificates:** `root-ca.crt` and `ica.crt` if they exist in `www\cert`, with the texts
+        `root-ca.crt: the root certificate (RCA)` and `ica.crt: the intermediate certificate (ICA)`;
+      - **launcher:** the `.exe`, `.jar` and `.sh` files in `www\client`, with the texts
+        `<name> (Windows)`, `<name> (any system with Java)` and `<name> (Linux or macOS)`;
+      - **modpacks:** the `*.mrpack` files in each folder of `www\modpack`. Folders whose name ends
+        in `-admin` give admin packs, the others player packs. The link text is the URL.
+
+      Every URL is `<webUrl>/<Get-UrlPath segments>`. Read the template as UTF-8 and replace its
+      first `<!--…-->` comment with
+      `<!-- Generated by start-auth-server.ps1 from intro.template.html on every start. Changes here are overwritten. -->`.
+      Then replace each placeholder by plain string replacement:
+
+      | Placeholder | Value |
+      |---|---|
+      | `{{SERVER_NAME}}` | `$ServerName`, HTML-encoded |
+      | `{{HOST}}` | `$pageHost`, HTML-encoded |
+      | `{{UPDATED}}` | the local time, `yyyy-MM-dd HH:mm` |
+      | `{{MC_ADDRESS}}` | `<pageHost>:<McPort>` |
+      | `{{AUTH_HOST}}` | `<pageHost>:<AuthPort>`, as the launcher shows the auth server |
+      | `{{AUTH_URL}}`, `{{INJECTOR_URL}}`, `{{WEB_URL}}` | `$authUrl`, `<authUrl>/authlib-injector`, `$webUrl`, HTML-encoded |
+      | `{{CERT_LINKS}}` | the certificate list, or `The certificates are not published yet: ask the server admin.` |
+      | `{{CLIENT_LINKS}}` | the launcher list, or `''`. The template always links `<webUrl>/client/` itself, since `create_mc_client.py` can publish the launcher after a start |
+      | `{{PLAYER_MODPACK_LINKS}}` | the player packs, or `No modpack is published yet: ask the server admin.` |
+      | `{{ADMIN_MODPACK_LINKS}}` | the admin packs, or `No admin modpack is published.` |
+
+      If any `\{\{[A-Z_]+\}\}` is left, warn `Unknown placeholders left in <page>: <list>`. Write
+      `www\intro.html` (UTF-8, no BOM) and log `Wrote <page> (<webUrl>/intro.html)`.
+
+   The template (`src/intro.template.html`) explains, in order: installing the certificates
+   (download; Windows with `certutil -user -addstore`, macOS with `security`; Java with
+   `keytool -importcert -cacerts` for the launcher's and the game's Java), getting the launcher,
+   creating a Drasl account in the browser from an invite link (not in the launcher), adding the
+   auth server in the launcher (*Account List* → *New Auth Server* with
+   `<authUrl>/authlib-injector`, *Next >*, *Finish*) and logging in through it (the server under
+   *Add Account*, *Username*, *Password*, *Log in*; not *Offline*, which the server refuses), installing the modpack into the
+   **Current** game directory (*All Instances*, then *Install Modpack* → *Download from URL* with
+   the `.mrpack` URL), and joining the Minecraft server.
+7. **Drasl:**
    - If `Get-OwnProcess 'drasl' $DraslExe` finds a process, log
      `Drasl is already running (PID <first id>)`.
    - Otherwise:
@@ -611,7 +719,7 @@ param([Parameter(Position = 0)][string]$ListenIp = '')
      5. Log `Started Drasl (PID <ids joined by ', '>); logs in <DraslLogDir>`.
 
    Then, always, log `Drasl is listening on <host>:<port>`.
-7. **nginx:**
+8. **nginx:**
    - If nginx is running (`Get-OwnProcess`) and there is no new IP, log `nginx is already running`.
    - Otherwise, `Push-Location $NginxDir` (popped in a `finally` block):
      1. If nginx is running, log `Stopping the running nginx, so it picks up the new certificate and IP`.
@@ -624,7 +732,7 @@ param([Parameter(Position = 0)][string]$ListenIp = '')
      4. Log `Started nginx`.
 
      The config is not tested with `nginx -t` first.
-8. **Checks.** Run `Test-Https $checkIp <port> $expectedThumbprint` for `$AuthPort`, then
+9. **Checks.** Run `Test-Https $checkIp <port> $expectedThumbprint` for `$AuthPort`, then
    `$WebPort`. `Test-Https` works like this:
    1. The host part is `[addr]` for IPv6, otherwise `addr`. The URL is `https://<host>:<port>/`.
    2. The certificate callback records the server certificate (`X509Certificate2`) into a closure
@@ -664,7 +772,8 @@ The header is a generated-file comment line, then comment help:
 
 The script:
 
-- Declares `[CmdletBinding()] param()`, then `Set-StrictMode -Version Latest` and
+- Declares `[CmdletBinding()] param([string]$ServerConfig = '')`. `stop-servers.ps1` passes it as
+  it does to the start script; stopping needs no setting from it, so it is not read. Then `Set-StrictMode -Version Latest` and
   `$ErrorActionPreference = 'Stop'`.
 - Uses these paths: `$ServerDir = $PSScriptRoot`, `$NginxDir = nginx`, `$NginxExe = nginx\nginx.exe`,
   `$DraslExe = drasl\drasl.exe`.
@@ -717,14 +826,19 @@ The script is safe to re-run.
 **Scripts:**
 
 - Both scripts are always rewritten.
-- Re-run the script after changing `webServer`, `auth_server.config.ListenAddress`, or the openssl
-  install, because these values are written into the start script.
+- Re-run the script after changing `webServer`, `auth_server.config.ListenAddress`, the Minecraft
+  server's `motd` or `server-port`, or the openssl install, because these values are written into
+  the start script. `intro.template.html` is copied again on every run.
 - The ICA paths are not written into the script, so changing them needs no re-run.
+- `www/cert` and `www/intro.html` are rewritten by every start, so a new launcher, modpack or
+  certificate shows up at the next start.
 
 **`server-config.yaml`:**
 
-- An existing `ica` section is never touched, even if its values are null or wrong.
-- Other sections and comments are kept byte for byte, because the file is only appended to.
+- An existing `certs` section is never touched, even if its values are null or wrong.
+- A top-level `ica` section is moved into `certs` once, with its values; its comments are lost.
+- Other sections and comments are kept byte for byte: the file is only appended to, or has that
+  one block replaced.
 
 **Old scripts:** deleted from `server/` on every run where they exist.
 
@@ -774,9 +888,9 @@ and followed by exit 1):
 | openssl empty | `openssl was not found when create_web_server.py generated this script` |
 | server-config.yaml missing | `<ServerConfig> does not exist; run src/create_servers.py` |
 | Unparsable YAML line | `Cannot read this line of <path>: <line>` |
-| ICA key not set | `<ica.key \| ica.keyPasswordDpapiFile \| ica.cert> is not set in <ServerConfig>; set the ICA paths there` |
+| ICA key not set | `<certs.ica.key \| certs.ica.keyPasswordDpapiFile \| certs.ica.cert> is not set in <ServerConfig>; set the certs paths there` |
 | ICA file or openssl missing | `<path> does not exist` |
-| DPAPI file missing | `ica.keyPasswordDpapiFile <File> does not exist` |
+| DPAPI file missing | `certs.ica.keyPasswordDpapiFile <File> does not exist` |
 | DPAPI decrypt failed | `Could not decrypt <File> with DPAPI as <USERNAME>. It must be created by this user, as ConvertFrom-SecureString text or a raw DPAPI blob.` |
 | openssl non-zero exit | `<What> failed:` plus the output, where What is `openssl genpkey`, `openssl req`, `openssl x509 (signing with the ICA)` or `openssl verify` |
 | ICA expired or < 1 day left | `The ICA certificate <IcaCert> expires on <NotAfter>` |
@@ -802,8 +916,11 @@ and followed by exit 1):
 
 - The ICA paths are never written into `config.yaml`, the generated scripts, or nginx.conf. The
   Python script never reads them. The start script reads them at run time from the git-ignored
-  `server-config.yaml` next to `<authServer>`. Python only appends null placeholders, and only when the section is
-  missing.
+  `server-config.yaml` next to `<authServer>`. Python only appends null placeholders, when the
+  section is missing, or moves an old `ica` section's values into `certs`.
+- Only certificates are published: the start script exports `RawData` of the configured
+  `certs.rca.cert` and `certs.ica.cert` files as PEM, so a misconfigured path to a key file publishes
+  nothing.
 - The ICA key password is never on a command line or on disk in plain text. It goes from DPAPI to
   an environment variable used by `-passin env:`, and is removed right after signing.
 - The temporary key and CSR are in a per-run temp folder that is deleted in a `finally` block.
@@ -877,19 +994,23 @@ without regenerating the script, unless the drives differ.
 4. Run the script twice: the second run logs `nginx <v> is already in …` and downloads nothing.
 5. Both `.ps1` files start with the bytes `EF BB BF`, use CRLF, and contain no `@@…@@`. The start
    script has `$AuthPort = 20085`, `$WebPort = 20095`, `$CertValidityYears = 5`,
-   `$DraslHost = '127.0.0.1'` and `$DraslPort = 25585`, plus a `..\server-config.yaml` reference
-   (default layout).
+   `$DraslHost = '127.0.0.1'` and `$DraslPort = 25585`, and no path to `server-config.yaml`.
 6. Neither generated script nor nginx.conf contains any ICA path; `grep` for the configured ICA
    values finds nothing.
-7. With no `server-config.yaml` in `<authServer>`'s parent folder (default `server/`), the run creates it with the header and an `ica` section of
-   three nulls. With an existing file that has `subnet:` and `webServer:` but no `ica`, the run
-   appends the section and leaves the rest identical. With an existing `ica` section, the file is
-   unchanged and the log says `keeping it`.
+7. With no `server-config.yaml` in `<authServer>`'s parent folder (default `server/`), the run
+   creates it with the header and a `certs` section of four nulls. With an existing file that has
+   `subnet:` and `webServer:` but no `certs` or `ica`, the run appends the section and leaves the
+   rest identical. With a top-level `ica` section holding `key`, `keyPasswordDpapiFile` and
+   `cert`, the run replaces it in place with `certs`, the same three values under `certs.ica`
+   and `certs.rca.cert: null`, and the other blocks unchanged. A second run leaves the file
+   unchanged and the log says `keeping it`. `Read-ServerConfig` on the result gives
+   `certs.ica.key`, `certs.ica.keyPasswordDpapiFile`, `certs.ica.cert` and `certs.rca.cert`, and
+   still `subnet`, `webServer.authPort` and `mcServer.path`.
 8. Each of these makes the script exit 1 with the matching message from §9:
    `webServer.authPort: 0`, `webServer.webPort: "x"`, `webServer.authPort: true`, equal ports, a
    port of 70000, a missing `ListenAddress`, or `ListenAddress: localhost`.
 9. Create `server/start-auth-server.ps1`; a run deletes it and logs `Removed …`.
-10. `start-auth-server.ps1 <IP>` with valid ICA settings:
+10. `start-auth-server.ps1 -ServerConfig <file> <IP>` with valid ICA settings:
     - `server.crt` holds two PEM certificates. The first has CN `mc-server-builder auth server`,
       SAN `IP Address:<IP>` only, EKU serverAuth, and an expiry no later than the ICA's.
     - `openssl verify -partial_chain -CAfile <ica> server.crt` succeeds.
@@ -897,11 +1018,20 @@ without regenerating the script, unless the drives differ.
     - Both checks print `OK … TLS 1.3, expected certificate`, and the exit code is 0.
 11. `start-auth-server.ps1` without an IP right after that keeps the certificate (the same
     thumbprint), does not restart nginx (`nginx is already running`), and passes the checks.
-12. `start-auth-server.ps1 1` and `start-auth-server.ps1 abc` exit 1 with `is not an IP address`.
+12. `start-auth-server.ps1` without `-ServerConfig` exits 1 with `Pass the path of server-config.yaml
+    with -ServerConfig`, and with a path that does not exist with `does not exist`. With
+    `-ServerConfig <file>`, `start-auth-server.ps1 1` and `start-auth-server.ps1 abc` exit 1 with `is not an IP address`.
     `start-auth-server.ps1 0.0.0.0` issues SANs `IP:127.0.0.1, IP:::1, DNS:localhost` and checks on
     `127.0.0.1`.
-13. Without an `ica` value, `start-auth-server.ps1 <IP>` exits 1 with
-    `ica.key is not set in …; set the ICA paths there`.
-14. `stop-auth-server.ps1` stops nginx, then Drasl. A second run prints `nginx is not running` and
+13. Without a `certs.ica` value, `start-auth-server.ps1 <IP>` exits 1 with
+    `certs.ica.key is not set in …; set the certs paths there`.
+14. With `certs.rca.cert` and `certs.ica.cert` set, any start writes `www/cert/root-ca.crt` and `ica.crt`,
+    each with the same SHA-256 fingerprint as its source (`openssl x509 -noout -fingerprint -sha256`).
+    With `certs.rca.cert` pointing at a private key file, the start warns `is not a readable
+    certificate`, publishes no `root-ca.crt`, and goes on.
+15. Any start writes `www/intro.html` with no `{{…}}` left, the URLs on the given IP (for example
+    `https://<IP>:20085/authlib-injector` and `<IP>:20065`), one link per launcher file and per
+    `.mrpack`, with the `-admin` packs under "Admins only".
+16. `stop-auth-server.ps1` stops nginx, then Drasl. A second run prints `nginx is not running` and
     `Drasl is not running` and exits 0. An nginx or drasl process started from another folder is
     left running.

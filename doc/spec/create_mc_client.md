@@ -105,6 +105,7 @@ No other section of `config.yaml` is read. There is no version key: the version 
 | `<dest>/<old file>` | Deleted if the previous manifest lists it, it is not among the new names, and it is a regular file. | E.g. `HMCL-3.17.2.*` after an upgrade to `3.17.3`. |
 | `<dest>/.mc-server-builder-client.json` | Overwritten on each run. | `json.dumps({"files": [<jar>, <exe>, <sh>]}, indent=2) + "\n"`, UTF-8, with names in the order `.jar`, `.exe`, `.sh`. |
 | `build/mc-ts-client/gradlew` (non-Windows only) | Mode changed: `u+x` added. | — |
+| `build/mc-ts-client.build.json` | Deleted before a build; written after a successful one (common §7). | `{"key": {"repository", "branch", "commit"}, "artifacts": [<jar>, <exe>, <sh>]}` |
 
 Other files in the install folders are never touched.
 
@@ -137,6 +138,16 @@ Other files in the install folders are never touched.
    - Return `client` and `installation_dirs(config)`.
 2. **Check that create_servers.py has run.** Set `www = dirs["authServer"] / "www"` and `start_servers = servers_dir(dirs) / "start-servers.ps1"`. For `www`, then `start_servers`: if the path does not exist, raise `<path> does not exist: run create_servers.py first`. This check comes before any tool lookup or network access.
 3. **Find git** with `require_tool("git")`.
+3a. **Skip an unchanged build** (common §7). The key is `{"repository": <repository>, "branch":
+   <branch>, "commit": remote_commit(git, repository, "branch", branch)}`. The state file is
+   `build/mc-ts-client.build.json`; its `artifacts` (file names) give the outputs,
+   `ARTIFACTS_DIR/<name>`.
+   - If `is_current`: log
+     `<BUILD_DIR> already holds <branch> at <first 12 of commit>: no change in the source, skipping the build`,
+     use those artifacts, and go to step 8. Steps 4 to 7 do not run, so no JDK is needed.
+   - Otherwise run steps 4 to 7, then set the key's `commit` to `head_commit` of `BUILD_DIR` and
+     `record` it with `artifacts=[<the three file names>]`. The state is `forget`-ed before
+     step 5.
 4. **Check the JDK** with `find_java_home()`.
    - If `JAVA_HOME` is set and `<JAVA_HOME>/bin/java.exe` (Windows) or `bin/java` (other OS) exists, log `Using the JDK at JAVA_HOME=<JAVA_HOME>`.
    - Otherwise, if `shutil.which("java")` is `None`, raise `No JDK found: set JAVA_HOME or put java on PATH (the release build uses Java 25)`.
@@ -180,7 +191,10 @@ If any step raises a `BuildError`, `main` logs `ERROR: <message>` and returns 1.
 
 ## 7. Re-run behaviour
 
-- Re-running is safe. Each run rebuilds from the branch's latest remote commit and discards local edits in `build/mc-ts-client`.
+- Re-running is safe. If the branch's latest remote commit is the one recorded in
+  `build/mc-ts-client.build.json` and the built files are there, the build is skipped and only the
+  install runs. Otherwise the run rebuilds from that commit and discards local edits in
+  `build/mc-ts-client`. Delete the state file to force a rebuild.
 - A shallow clone (e.g. one made by hand) is converted to a full one, so `git describe` can see the tags.
 - If `client.repository` changed, the existing clone's remote is updated to the new URL.
 - The install is manifest-driven. Files installed by an earlier run that are not part of the new version are deleted. Files with the same names are overwritten. Files the script did not install are never deleted, even if they look like launcher builds.
