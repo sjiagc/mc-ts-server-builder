@@ -19,8 +19,12 @@ Steps:
      through mcServer.path.
   4. Write stop-servers.ps1, which stops them in reverse order: the Minecraft server (over RCON,
      so it saves first), then the auth server through stop-auth-server.ps1.
+  5. On Windows, write the shortcuts "start-servers.lnk" and "stop-servers.lnk" next to the two
+     scripts. They run the scripts with powershell.exe -ExecutionPolicy Bypass, and keep the
+     window open if the script fails. They hold absolute paths: re-run this script after moving
+     the folder.
 
-start-servers.ps1, stop-servers.ps1, server-config.yaml and lastIp (written by start-servers.ps1)
+start-servers.ps1, stop-servers.ps1, their shortcuts, server-config.yaml and lastIp (written by start-servers.ps1)
 are next to installation.authServer, in its parent folder (default server/).
 
 Usage:
@@ -30,6 +34,7 @@ Usage:
 from __future__ import annotations
 
 import ipaddress
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -47,6 +52,7 @@ SERVER_CONFIG = Path()
 START_SCRIPT = Path()
 OLD_START_SCRIPT = Path()  # the name before start-servers.ps1
 STOP_SCRIPT = Path()
+SHORTCUTS: dict[str, Path] = {}  # shortcut name -> the script it runs
 
 STEPS = [
     "create_mc_server.py", "create_auth_server.py", "create_web_server.py", "setup_mods.py",
@@ -70,6 +76,8 @@ def configure(config: dict) -> None:
     START_SCRIPT = SERVER_DIR / "start-servers.ps1"
     OLD_START_SCRIPT = SERVER_DIR / "start-server.ps1"
     STOP_SCRIPT = SERVER_DIR / "stop-servers.ps1"
+    SHORTCUTS.clear()
+    SHORTCUTS.update({"start-servers.lnk": START_SCRIPT, "stop-servers.lnk": STOP_SCRIPT})
 
 
 # --- 1. the other scripts -------------------------------------------------------------
@@ -683,6 +691,41 @@ Write-Step 'Stopped the Minecraft server and the auth server'
 '''
 
 
+# --- shortcuts ------------------------------------------------------------------------------------
+
+
+# Creates one shortcut from the MC_* environment variables, so no path needs quoting in the command.
+SHORTCUT_COMMAND = r"""
+$ErrorActionPreference = 'Stop'
+$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($env:MC_LINK)
+$shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\cmd.exe'
+# pause only if the script fails, so its error stays readable
+$shortcut.Arguments = '/s /c ""' + $powershell + '" -NoProfile -ExecutionPolicy Bypass -File "' + $env:MC_SCRIPT + '" || pause"'
+$shortcut.WorkingDirectory = Split-Path -Parent $env:MC_SCRIPT
+$shortcut.IconLocation = $powershell + ',0'
+$shortcut.Description = $env:MC_DESCRIPTION
+$shortcut.Save()
+"""
+
+
+def write_shortcuts() -> None:
+    if os.name != "nt":
+        log("Not on Windows: skipping the shortcuts")
+        return
+    for name, script in SHORTCUTS.items():
+        link = SERVER_DIR / name
+        env = dict(os.environ, MC_LINK=str(link), MC_SCRIPT=str(script),
+                   MC_DESCRIPTION=f"Run {script.name}")
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_COMMAND],
+            env=env, capture_output=True, text=True,
+        )
+        if result.returncode != 0 or not link.exists():
+            raise BuildError(f"Could not create {link}: {(result.stderr or result.stdout).strip()}")
+        log(f"Wrote {link}")
+
+
 # --- main ------------------------------------------------------------------------------------------
 
 
@@ -694,11 +737,14 @@ def main() -> int:
         write_server_config()
         write_start_script()
         write_stop_script()
+        write_shortcuts()
     except BuildError as error:
         log(f"ERROR: {error}")
         return 1
     log(f"Done. Start everything with: powershell -ExecutionPolicy Bypass -File {START_SCRIPT}")
     log(f"      Stop everything with:  powershell -ExecutionPolicy Bypass -File {STOP_SCRIPT}")
+    if os.name == "nt":
+        log(f"      or the shortcuts {' and '.join(repr(n) for n in SHORTCUTS)} in {SERVER_DIR}")
     log(f"      Build the client launcher with: {sys.executable} {SRC_DIR / 'create_mc_client.py'}")
     return 0
 

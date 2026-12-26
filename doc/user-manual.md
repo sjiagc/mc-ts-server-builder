@@ -32,7 +32,7 @@ The install folders are set under `installation` in `src/config.yaml`. This manu
 | Name | Setting | Default | Holds |
 |---|---|---|---|
 | `<authServer>` | `installation.authServer` | `server\auth-server` | `drasl\`, `nginx\`, `www\`, `start-auth-server.ps1`, `stop-auth-server.ps1` |
-| `<servers>` | the folder that holds `<authServer>` | `server` | `start-servers.ps1`, `stop-servers.ps1`, `server-config.yaml`, `lastIp` |
+| `<servers>` | the folder that holds `<authServer>` | `server` | `start-servers.ps1`, `stop-servers.ps1`, their shortcuts `start-servers.lnk` and `stop-servers.lnk`, `server-config.yaml`, `lastIp` |
 | `<mc>` | `installation.server` | `server\mc` | the Minecraft server |
 
 Relative paths are relative to the repository. If you changed these settings, use your folders
@@ -191,6 +191,13 @@ The start and stop scripts get their settings written in when `create_servers.py
 them, and don't read `config.yaml`.
 
 ## 5. Starting and stopping
+
+**Shortcuts:** `create_servers.py` also puts two Windows shortcuts in `<servers>`, **start-servers.lnk**
+and **stop-servers.lnk**, which run the two commands below; double-click them, or pin them to the
+Start menu or taskbar. If a script fails, its window stays open until you press a key, so you can
+read the error. The shortcuts contain the folder's full path: after moving `<servers>` (for
+example to another machine), re-run `create_servers.py`, or run the `.ps1` files with the commands
+below.
 
 **Start everything.** This starts the auth server, then the Minecraft server:
 

@@ -25,6 +25,8 @@ the auth server folder. With the default `installation.authServer` (`server/auth
    server (found through `mcServer.path`) in the foreground.
 4. Generates `<servers>/stop-servers.ps1`, which stops the Minecraft server (over RCON, so it saves)
    and then the auth server.
+5. On Windows, writes the shortcuts `<servers>/start-servers.lnk` and `<servers>/stop-servers.lnk`,
+   which run those two scripts.
 
 It does not start or stop anything itself.
 
@@ -103,6 +105,7 @@ ever read from `config.yaml` (CA paths must never be there).
 | `<servers>/start-servers.ps1` | step 3 | UTF-8 **with** BOM (`utf-8-sig`), CRLF (`newline="\r\n"`) |
 | `<servers>/stop-servers.ps1` | step 4 | UTF-8 with BOM, CRLF |
 | `<servers>/start-server.ps1` | step 3 | Deleted if it exists (the script's former name) |
+| `<servers>/start-servers.lnk`, `<servers>/stop-servers.lnk` | step 5 (Windows only) | Windows shortcuts (Shell Link files), written by `WScript.Shell` |
 
 Console output: every line from this script is prefixed `[create_servers] ` and flushed
 immediately. The step scripts' stdout/stderr go straight to the console (not captured).
@@ -130,6 +133,7 @@ SERVER_CONFIG    = SERVER_DIR/server-config.yaml
 START_SCRIPT     = SERVER_DIR/start-servers.ps1
 OLD_START_SCRIPT = SERVER_DIR/start-server.ps1
 STOP_SCRIPT      = SERVER_DIR/stop-servers.ps1
+SHORTCUTS        = {"start-servers.lnk": START_SCRIPT, "stop-servers.lnk": STOP_SCRIPT}
 ```
 
 `main()` runs, inside one `try`, `configure(load_config())` first, then steps 1–4 in order; a
@@ -235,13 +239,35 @@ A missing step script makes Python exit with code 2, which is reported the same 
 **Step 4 — write `<servers>/stop-servers.ps1`.** Fill the stop template with `_fill` (same
 placeholders), write it as UTF-8 with BOM and CRLF, log `Wrote <STOP_SCRIPT>`.
 
-**Step 5 — finish.** Log:
+**Step 5 — write the shortcuts.** If `os.name != "nt"`, log `Not on Windows: skipping the
+shortcuts` and skip this step. Otherwise, for each `name, script` in `SHORTCUTS`, in that order:
+
+- Run `["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_COMMAND]` with
+  output captured, and with the environment variables `MC_LINK` (`SERVER_DIR/<name>`), `MC_SCRIPT`
+  (the script's absolute path) and `MC_DESCRIPTION` (`Run <script file name>`) added, so no path
+  is quoted into the command.
+- `SHORTCUT_COMMAND` creates (or overwrites) the shortcut with `WScript.Shell.CreateShortcut`:
+  - `TargetPath`: `$env:SystemRoot\System32\cmd.exe`
+  - `Arguments`: `/s /c ""<powershell>" -NoProfile -ExecutionPolicy Bypass -File "<script>" || pause"`,
+    where `<powershell>` is `$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`.
+    `/s` makes cmd strip only the outer quotes. `|| pause` keeps the window open when the script
+    exits non-zero, so its error can be read; on success the window closes.
+  - `WorkingDirectory`: the script's folder (`<servers>`)
+  - `IconLocation`: `<powershell>,0`
+  - `Description`: `MC_DESCRIPTION`
+- Fail with `Could not create <link>: <stderr, or stdout if empty, stripped>` if the exit code is
+  non-zero or the shortcut does not exist afterwards. Otherwise log `Wrote <link>`.
+
+**Step 6 — finish.** Log:
 
 ```text
 Done. Start everything with: powershell -ExecutionPolicy Bypass -File <absolute START_SCRIPT>
       Stop everything with:  powershell -ExecutionPolicy Bypass -File <absolute STOP_SCRIPT>
+      or the shortcuts 'start-servers.lnk' and 'stop-servers.lnk' in <SERVER_DIR>
       Build the client launcher with: <sys.executable> <absolute src/create_mc_client.py>
 ```
+
+The `or the shortcuts` line is logged only on Windows.
 
 ## 7. Generated files
 
@@ -554,7 +580,10 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
 ## 8. Re-run behaviour
 
 - Safe to re-run. Each run re-runs all four step scripts (each is itself safe to re-run) and
-  regenerates both `.ps1` files from scratch, overwriting manual edits.
+  regenerates both `.ps1` files from scratch, overwriting manual edits. The two shortcuts are
+  rewritten too.
+- The shortcuts hold absolute paths (to `powershell.exe` and to the scripts). After moving the
+  servers folder, re-run this script, or recreate them by hand, or run the `.ps1` files directly.
 - `server-config.yaml`: an existing `subnet` is kept (normalised to its network address); an
   existing non-empty `mcServer.path` is kept as it is (re-written single-quoted), so changing
   `installation.server` later does not move it: edit `mcServer.path` (or remove it, to get the new
@@ -648,7 +677,7 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
   relative to the servers folder and resolved at run time from `$PSScriptRoot`. The Minecraft
   server folder is never written into a script: it is `mcServer.path`, read at run time, and a
   relative `mcServer.path` is resolved from `$PSScriptRoot` too.
-- `start-servers.ps1`, `stop-servers.ps1`, `server-config.yaml` and `lastIp` always share one
+- `start-servers.ps1`, `stop-servers.ps1`, their shortcuts, `server-config.yaml` and `lastIp` always share one
   folder, the parent of `installation.authServer`.
 - PowerShell pitfalls the templates avoid deliberately:
   - Arrays returned with the unary comma (`return ,@(...)`) so 0 or 1 results keep `.Count` under
@@ -688,6 +717,10 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
    both files start with the UTF-8 BOM `EF BB BF` and use CRLF; an `installation.authServer` whose
    folder name contains `'` appears with `''`.
 8. A pre-existing `<servers>/start-server.ps1` is deleted.
+8a. On Windows, `<servers>/start-servers.lnk` and `stop-servers.lnk` exist after the run, each with
+    the target, arguments and start folder of step 5. Running a shortcut's command line with a
+    script that exits 0 closes without a prompt; with one that exits 1 it shows
+    `Press any key to continue . . .`. A second run overwrites both.
 9. With `mcServer:` / `  path: D:\games\mc` (unquoted) in an existing `server-config.yaml`, a re-run
    writes `  path: 'D:\games\mc'  # ...`, logs `mcServer.path (D:\games\mc (kept))`, and ignores
    `installation.server`. A path containing `'` is written with `''`.
