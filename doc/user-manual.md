@@ -25,6 +25,19 @@ the launcher and the modpack that your web server offers.
 
 The ports are set in `src/config.yaml`; the ones above are the defaults.
 
+### 1.1 Folders
+
+The install folders are set under `installation` in `src/config.yaml`. This manual names them:
+
+| Name | Setting | Default | Holds |
+|---|---|---|---|
+| `<authServer>` | `installation.authServer` | `server\auth-server` | `drasl\`, `nginx\`, `www\`, `start-auth-server.ps1`, `stop-auth-server.ps1` |
+| `<servers>` | the folder that holds `<authServer>` | `server` | `start-servers.ps1`, `stop-servers.ps1`, `server-config.yaml`, `lastIp` |
+| `<mc>` | `installation.server` | `server\mc` | the Minecraft server |
+
+Relative paths are relative to the repository. If you changed these settings, use your folders
+wherever this manual shows `<authServer>`, `<servers>` or `<mc>`.
+
 ## 2. Requirements
 
 On the server machine:
@@ -73,8 +86,8 @@ by your ICA. For that it needs three files:
    Read-Host -AsSecureString "ICA key password" | ConvertFrom-SecureString | Set-Content -Encoding ascii D:\ca\...\ica.pass.dpapi
    ```
 
-2. **Run the build once** (section 4). It creates `server/server-config.yaml`.
-3. **Set the three paths** in `server/server-config.yaml`:
+2. **Run the build once** (section 4). It creates `<servers>\server-config.yaml`.
+3. **Set the three paths** in `<servers>\server-config.yaml`:
 
    ```yaml
    ica:
@@ -83,7 +96,7 @@ by your ICA. For that it needs three files:
      cert: 'D:\ca\...\ica.crt'
    ```
 
-   Use single quotes for Windows paths. A relative path is relative to `server/auth-server`.
+   Use single quotes for Windows paths. A relative path is relative to `<authServer>`.
    This file is git-ignored, and no script changes these values, so keep the key and password
    file outside the repository.
 
@@ -118,15 +131,12 @@ In `src/config.yaml`, check at least:
 - **`auth_server.config.DefaultAdmins`:** the user names that are Drasl admins.
 - **`mods`:** see section 7.
 
-In `server/server-config.yaml`, after the first build, check:
+In `<servers>\server-config.yaml`, after the first build, check:
 - **`subnet`:** the network to find this machine's IP in.
-- **`mcServer.path`:** the Minecraft server's folder, relative to `server/` (default `mc`). The
-  start and stop scripts find the server through it. The build writes it only when it is missing,
-  so you can point it at another folder; a later build doesn't change it back.
-
-`server-config.yaml`, `start-servers.ps1`, `stop-servers.ps1` and `lastIp` are in the folder that
-holds the auth server folder (`installation.authServer`, default `server/auth-server`): `server/`,
-unless you changed that setting.
+- **`mcServer.path`:** the Minecraft server's folder, relative to `<servers>`. It defaults to
+  `<mc>` (`mc` with the default folders). The start and stop scripts find the server through it.
+  The build writes it only when it is missing, so you can point it at another folder; a later
+  build doesn't change it back.
 
 ## 4. Building
 
@@ -169,7 +179,7 @@ them, and don't read `config.yaml`.
 **Start everything.** This starts the auth server, then the Minecraft server:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File server\start-servers.ps1
+powershell -ExecutionPolicy Bypass -File <servers>\start-servers.ps1
 ```
 
 1. **IP:** it finds this machine's IP in `subnet`.
@@ -182,7 +192,7 @@ powershell -ExecutionPolicy Bypass -File server\start-servers.ps1
 Run it from another window:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File server\stop-servers.ps1
+powershell -ExecutionPolicy Bypass -File <servers>\stop-servers.ps1
 ```
 
 It stops only the Minecraft server running from `mcServer.path`. Other Minecraft servers on this
@@ -190,7 +200,7 @@ machine keep running. If RCON is off or doesn't answer, it stops the server forc
 loses changes since the last autosave.
 
 You can also start or stop only the auth server, with
-`server\auth-server\start-auth-server.ps1 [IP]` and `server\auth-server\stop-auth-server.ps1`.
+`<authServer>\start-auth-server.ps1 [IP]` and `<authServer>\stop-auth-server.ps1`.
 
 ## 6. Accounts
 
@@ -199,9 +209,13 @@ Registering on Drasl needs an invite.
 ### 6.1 The first admin account
 
 1. **Start the servers** (section 5). While Drasl has no accounts at all, it writes an invite
-   link to its log, `server\auth-server\drasl\logs\drasl.err.log`.
-2. **Open the link,** replacing its host with `https://<IP>:20085`, and register with a user name
-   from `DefaultAdmins` (e.g. `mcgm`). That account is an admin.
+   link to its error log, `<authServer>\drasl\logs\drasl.err.log` (not `drasl.out.log`), in a
+   line like `No users found! Here's an invite URL: https://<IP>:20085/web/registration?invite=...`.
+   Each start overwrites this log, and a new start writes a new link while there are still no
+   accounts.
+2. **Open the whole link,** `?invite=...` included, and register with a user name from
+   `DefaultAdmins` (e.g. `mcgm`). That account is an admin. Without the invite part, the
+   registration page refuses you.
 
 ### 6.2 Player accounts
 
@@ -275,7 +289,7 @@ Then restart the Minecraft server, and tell players to update their modpack.
 
   **Anyone who can reach the web server can download either one.** Don't treat the admin pack as
   secret.
-- **Hand-added jars:** jars you put into `server/mc/mods` yourself are left alone. The script only
+- **Hand-added jars:** jars you put into `<mc>\mods` yourself are left alone. The script only
   replaces or removes jars it installed.
 
 ## 8. Updating
@@ -321,15 +335,16 @@ The launcher calls itself "unofficial". That's expected: it is a custom build.
 | `mcServer.path is not set in ...`, or `... does not exist; check mcServer.path in ...` | Set `mcServer.path` in `server-config.yaml` to the Minecraft server's folder (section 3.6), or delete the line and run `create_servers.py` to get the default back |
 | `Could not decrypt ... with DPAPI` | Create the password file again, as the user who runs the start script |
 | `openssl verify failed ... permitted subtree violation` | The ICA's Name Constraints don't allow this IP: check `subnet` and the ICA |
-| The start script says a port doesn't answer | Look in `server\auth-server\nginx\logs\error.log` and `server\auth-server\drasl\logs\`. Check that nothing else uses 20085 or 20095 |
-| nginx listens on 127.0.0.1, so players can't reach 20085 or 20095 | Run `server\auth-server\start-auth-server.ps1 <IP>` once |
-| The IP changed but nothing was updated | Delete `server\lastIp`, and start again |
+| The start script says a port doesn't answer | Look in `<authServer>\nginx\logs\error.log` and `<authServer>\drasl\logs\`. Check that nothing else uses 20085 or 20095 |
+| nginx listens on 127.0.0.1, so players can't reach 20085 or 20095 | Run `<authServer>\start-auth-server.ps1 <IP>` once |
+| The IP changed but nothing was updated | Delete `<servers>\lastIp`, and start again |
 | Players can't log in to the game | Their Java, or the server's, doesn't trust the CA (section 3.4 and section 9), or the server was started without `start-servers.ps1`, which sets up authlib-injector |
 | `WARNING: could not remove everything in build\mods-src\...` | Another program has that folder open (an editor, Explorer). Close it; the build went on anyway |
 | A source mod fails to build | Read the Gradle output above the error. Often a mod's `deps` changed name or version: fix it in the mod's repository |
 
 ### 10.1 Logs
 
-- **Minecraft:** `server\mc\logs\latest.log`
-- **Drasl:** `server\auth-server\drasl\logs\drasl.out.log` and `drasl.err.log`
-- **nginx:** `server\auth-server\nginx\logs\`
+- **Minecraft:** `<mc>\logs\latest.log` (the folder in `mcServer.path`)
+- **Drasl:** `<authServer>\drasl\logs\drasl.out.log` (requests) and `drasl.err.log` (start-up
+  messages, including the first invite link)
+- **nginx:** `<authServer>\nginx\logs\`
