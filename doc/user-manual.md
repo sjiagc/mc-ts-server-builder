@@ -49,6 +49,7 @@ On the server machine:
 | A JDK, Java 25 or newer (`JAVA_HOME` set, `java` on PATH) | the Minecraft server, and building mods and the launcher |
 | git | cloning Drasl, the launcher and source mods |
 | go, npm, node, gcc on PATH | building Drasl |
+| openssl 1.1.1 or newer on PATH (Windows doesn't include it; e.g. `winget install ShiningLight.OpenSSL.Light`) | issuing the HTTPS certificate when the IP changes (`start-auth-server.ps1`); needed on the machine that runs the servers, not to build |
 | Your own CA: a root CA and an intermediate CA (ICA) that can sign certificates for your LAN IPs | the HTTPS certificate for the auth and web servers |
 | A fixed subnet, e.g. `192.168.1.0/24` | finding this machine's IP at start-up |
 
@@ -148,6 +149,9 @@ In `<servers>\server-config.yaml`, after the first build, check:
   `<mc>` (`mc` with the default folders). The start and stop scripts find the server through it.
   The build writes it only when it is missing, so you can point it at another folder; a later
   build doesn't change it back.
+- **`authServer.path`:** the auth server's folder, relative to `<servers>`. It defaults to
+  `./auth-server` (the name of `<authServer>`). The start and stop scripts find the auth server
+  through it. Like `mcServer.path`, the build writes it only when it is missing.
 
 ## 4. Building
 
@@ -383,6 +387,7 @@ The launcher calls itself "unofficial". That's expected: it is a custom build.
 | A build step stops with `ERROR: ...` | The message says what to fix. For example: a tool is not on PATH; a mod needs another mod; `create_servers.py` hasn't run yet |
 | `... is not set in server-config.yaml; set the certs paths there` | Set the `certs` paths (section 3.3) |
 | `mcServer.path is not set in ...`, or `... does not exist; check mcServer.path in ...` | Set `mcServer.path` in `server-config.yaml` to the Minecraft server's folder (section 3.6), or delete the line and run `create_servers.py` to get the default back |
+| `authServer.path is not set in ...`, or `... does not exist; check authServer.path in ...` | Set `authServer.path` in `server-config.yaml` to the auth server's folder (section 3.6), or delete the line and run `create_servers.py` to get the default back |
 | `Could not decrypt ... with DPAPI` | Create the password file again, as the user who runs the start script |
 | `openssl verify failed ... permitted subtree violation` | The ICA's Name Constraints don't allow this IP: check `subnet` and the ICA |
 | The start script says a port doesn't answer | Look in `<authServer>\nginx\logs\error.log` and `<authServer>\drasl\logs\`. Check that nothing else uses 20085 or 20095 |

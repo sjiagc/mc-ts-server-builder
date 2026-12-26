@@ -75,11 +75,9 @@ is used.
 
 - `nginx.exe`, installed by this script. Python runs it only as `nginx.exe -v`, to read the
   installed version.
-- `openssl.exe`. Python only finds it. Only the generated start script runs it. The search order:
-  1. `<sys.prefix>/Library/bin/openssl.exe`, the openssl bundled with the conda env, if it exists.
-  2. Otherwise `shutil.which("openssl")`.
-  3. Otherwise the empty string. This is not a Python error, but the start script refuses to
-     issue a certificate without openssl.
+- `openssl` (1.1.1 or later). Only the generated start script runs it, and it finds it on `PATH`
+  when it runs (§7.2), on the machine that runs it: no openssl path is written into the script.
+  Python only checks `shutil.which("openssl")` to warn when it is not on `PATH` (step 10).
 - Windows PowerShell 5.1 runs the generated scripts. Their TLS 1.3 check needs Windows with TLS 1.3
   in Schannel (Windows 11 / Server 2022 or later). Drasl (`<authServer>/drasl/drasl.exe`, built by
   `create_auth_server.py`) must exist before the start script runs.
@@ -145,7 +143,7 @@ Other rules:
 ### 4.3 Environment
 
 - `os.name` must be `nt`.
-- `sys.prefix` is used to find the bundled openssl. `PATH` is used to find openssl otherwise.
+- `PATH` is checked for openssl, for the warning in step 10 only.
 - Environment variables and `~` in `installation.authServer` are expanded by `installation_dirs`.
 - No environment variables are set.
 
@@ -253,15 +251,13 @@ nginx writes `logs/` itself.
    `encoding="utf-8-sig"` and `newline="\r\n"`, then log `Wrote <path>`. The BOM is needed because
    Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
 10. **Write start-auth-server.ps1** (§7.2):
-    1. Find openssl (§3).
-    2. Split the upstream with `rpartition(":")` into `drasl_host` and `drasl_port`.
-    3. Substitute the placeholders. Each `@@NAME@@` in the template is replaced by plain string
+    1. Split the upstream with `rpartition(":")` into `drasl_host` and `drasl_port`.
+    2. Substitute the placeholders. Each `@@NAME@@` in the template is replaced by plain string
        replacement, so every occurrence is replaced. Every value is first escaped for a
        single-quoted PowerShell string by doubling `'` to `''`.
 
        | Placeholder | Value | Where it appears |
        |-------------|-------|------------------|
-       | `@@OPENSSL@@` | the openssl path, or `''` | `$OpenSsl = '…'` |
        | `@@AUTH_PORT@@` | `str(authPort)` | `$AuthPort = …` (a number), and the help text |
        | `@@WEB_PORT@@` | `str(webPort)` | `$WebPort = …`, and the help text |
        | `@@CERT_VALIDITY_YEARS@@` | `str(certValidityYears)` | `$CertValidityYears = …` |
@@ -272,12 +268,12 @@ nginx writes `logs/` itself.
 
        The two `minecraft.server.properties` values are read and validated by `intro_settings`;
        an invalid port raises `minecraft.server.properties.server-port <value> is not a valid port`.
-    4. If any `@@\w+@@` is left, raise
+    3. If any `@@\w+@@` is left, raise
        `Unfilled placeholders in the start script template: [<list>]`.
-    5. Write the file with UTF-8 with BOM and CRLF, and log `Wrote <path>`. If openssl was not
-       found, also log
-       `  openssl was not found: install it and re-run before using the script`.
-       This is a warning only.
+    4. Write the file with UTF-8 with BOM and CRLF, and log `Wrote <path>`. If
+       `shutil.which("openssl")` finds nothing, also log
+       `  openssl is not on PATH here: start-auth-server.ps1 needs it to issue a certificate`.
+       This is a warning only: the script looks openssl up when it runs, possibly on another machine.
 11. **Copy the intro template:** `shutil.copyfile(src/intro.template.html, <authServer>/intro.template.html)`,
     then log `Wrote <path>`. The start script fills it in (§7.2, step 6); the template's
     placeholders are listed there.
@@ -308,10 +304,10 @@ nginx writes `logs/` itself.
 
        ```
        # Settings for start-servers.ps1 and stop-servers.ps1 (in this folder) and
-       # <authServer>/start-auth-server.ps1. create_servers.py writes subnet and mcServer.path (keeping
-       # existing values) and webServer; create_web_server.py adds the certs section with null values if
-       # it is missing. Set the certs paths here: no script overwrites them, and they are not in
-       # src/config.yaml.
+       # <authServer>/start-auth-server.ps1. create_servers.py writes subnet, mcServer.path and
+       # authServer.path (keeping existing values) and webServer; create_web_server.py adds the
+       # certs section with null values if it is missing. Set the certs paths here: no script
+       # overwrites them, and they are not in src/config.yaml.
        ```
 
        The certs section (`certs_section`) is built from `CERTS_SECTION_LINES`. Each line is the
@@ -447,7 +443,6 @@ param([Parameter(Position = 0)][string]$ListenIp = '', [string]$ServerConfig = '
 
 **Constants:**
 
-- `$OpenSsl = '<path>'`
 - `$AuthPort = <n>`, `$WebPort = <n>`, `$CertValidityYears = <n>`
 - `$DraslHost = '<host>'`, `$DraslPort = <n>`
 - `$ServerName = '<motd>'`, `$McPort = <n>`
@@ -557,8 +552,10 @@ param([Parameter(Position = 0)][string]$ListenIp = '', [string]$ServerConfig = '
      `"There is no server key and certificate in <CertsDir> yet: pass the IP to listen on"`.
      Otherwise log `Keeping the server key and certificate in <CertsDir> and the listen IP <ipText>`.
    - **With an IP:**
-     1. If `$OpenSsl` is empty, fail with
-        `'openssl was not found when create_web_server.py generated this script'`.
+     1. Find openssl: the first `Get-Command openssl -CommandType Application` result's `Source`.
+        If there is none, fail with
+        `'openssl was not found on PATH; install it to issue the server certificate'`.
+        Otherwise log `Using <path>`. openssl is not needed without an IP.
      2. (`$ServerConfig` was checked in step 0.)
      3. Parse it with `Read-ServerConfig` into `$configValues`. The name is deliberately not
         `$serverConfig`; see §10.
@@ -827,8 +824,9 @@ The script is safe to re-run.
 
 - Both scripts are always rewritten.
 - Re-run the script after changing `webServer`, `auth_server.config.ListenAddress`, the Minecraft
-  server's `motd` or `server-port`, or the openssl install, because these values are written into
-  the start script. `intro.template.html` is copied again on every run.
+  server's `motd` or `server-port`, because these values are written into the start script.
+  openssl is looked up on `PATH` on every run that issues a certificate, so installing or moving it
+  needs no re-run. `intro.template.html` is copied again on every run.
 - The ICA paths are not written into the script, so changing them needs no re-run.
 - `www/cert` and `www/intro.html` are rewritten by every start, so a new launcher, modpack or
   certificate shows up at the next start.
@@ -871,7 +869,7 @@ The script is safe to re-run.
 | ListenAddress missing | `auth_server.config.ListenAddress is not set in <CONFIG_PATH>` |
 | ListenAddress malformed | `auth_server.config.ListenAddress <repr> is not host:port` |
 | Placeholder left in the template | `Unfilled placeholders in the start script template: [...]` |
-| openssl not found | warning only: `  openssl was not found: install it and re-run before using the script` |
+| openssl not on `PATH` | warning only: `  openssl is not on PATH here: start-auth-server.ps1 needs it to issue a certificate` |
 | Network failure, HTTP error, missing config.yaml, YAML syntax error | uncaught exception, traceback |
 
 A failed download leaves `<zip>.part` behind; it is overwritten on the next try.
@@ -885,7 +883,7 @@ and followed by exit 1):
 | No IP and no listen line | `No 'listen <ip>:<AuthPort> ssl;' line in <conf>; re-run create_web_server.py` |
 | Not an IP | `'<ListenIp>' is not an IP address` |
 | No IP and no key or cert | `There is no server key and certificate in <CertsDir> yet: pass the IP to listen on` |
-| openssl empty | `openssl was not found when create_web_server.py generated this script` |
+| openssl not on `PATH` (with an IP) | `openssl was not found on PATH; install it to issue the server certificate` |
 | server-config.yaml missing | `<ServerConfig> does not exist; run src/create_servers.py` |
 | Unparsable YAML line | `Cannot read this line of <path>: <line>` |
 | ICA key not set | `<certs.ica.key \| certs.ica.keyPasswordDpapiFile \| certs.ica.cert> is not set in <ServerConfig>; set the certs paths there` |
@@ -1005,7 +1003,7 @@ without regenerating the script, unless the drives differ.
    and `certs.rca.cert: null`, and the other blocks unchanged. A second run leaves the file
    unchanged and the log says `keeping it`. `Read-ServerConfig` on the result gives
    `certs.ica.key`, `certs.ica.keyPasswordDpapiFile`, `certs.ica.cert` and `certs.rca.cert`, and
-   still `subnet`, `webServer.authPort` and `mcServer.path`.
+   still `subnet`, `webServer.authPort`, `mcServer.path` and `authServer.path`.
 8. Each of these makes the script exit 1 with the matching message from §9:
    `webServer.authPort: 0`, `webServer.webPort: "x"`, `webServer.authPort: true`, equal ports, a
    port of 70000, a missing `ListenAddress`, or `ListenAddress: localhost`.

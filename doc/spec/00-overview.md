@@ -43,7 +43,7 @@ scripts that start and stop the servers.
 - **Machine-specific settings and secrets stay outside git.** `server-config.yaml` (next to the
   auth server folder, by default `server/server-config.yaml`) is git-ignored. It holds:
   - the subnet;
-  - the Minecraft server's folder (`mcServer.path`);
+  - the Minecraft server's folder (`mcServer.path`) and the auth server's (`authServer.path`);
   - the paths to the intermediate CA (ICA) key, its DPAPI-encrypted password file, and its
     certificate.
 
@@ -106,9 +106,9 @@ it runs on its own, after `create_servers.py`. It stops at once if `<authServer>
 | `<authServer>`'s parent folder | `server/` | the top-level start and stop scripts, `server-config.yaml`, `lastIp` |
 
 The top-level scripts sit next to the auth server folder, so they move with
-`installation.authServer`. They find the Minecraft server through `mcServer.path` in
-`server-config.yaml`, which `create_servers.py` sets to `installation.server` only when it has no
-value yet.
+`installation.authServer`. They find the Minecraft server through `mcServer.path` and the auth
+server through `authServer.path` in `server-config.yaml`, which `create_servers.py` sets (to
+`installation.server`, and to `./<auth server folder name>`) only when they have no value yet.
 
 The full list of who writes which file is in [common.md](common.md) §6.
 
@@ -153,7 +153,7 @@ Stopping goes in the reverse order:
 | A new certificate is issued only when the IP changes (`lastIp`) | Issuing needs the ICA key; without a new IP, the existing certificate stays valid |
 | The ICA key's password is stored DPAPI-encrypted, and its paths only in `server-config.yaml` | No secret or private path is in git or in a generated script |
 | Java must already trust the ICA (e.g. in the JDK's `cacerts`) | The scripts don't manage a truststore |
-| The top-level scripts find the Minecraft server through `mcServer.path` in `server-config.yaml`, which a re-run keeps | The server folder is a machine-specific setting: it can be pointed elsewhere by hand without regenerating the scripts, and a build does not overwrite it |
+| The top-level scripts find the Minecraft server through `mcServer.path` and the auth server through `authServer.path` in `server-config.yaml`, which a re-run keeps | The server folder is a machine-specific setting: it can be pointed elsewhere by hand without regenerating the scripts, and a build does not overwrite it |
 | The `-javaagent` line goes into `user_jvm_args.txt`, between marker lines | `run.bat` passes its own arguments after the main class, where the JVM doesn't read them |
 | Drasl is started through `cmd /c` | With `Start-Process -RedirectStandardOutput`, Drasl would inherit PowerShell's output handles |
 | Mods built from source publish to a shared local Maven repository, `build/mvn-repo` | This is how a mod's `deps` reach it: each mod publishes there, and the mods that depend on it resolve it from there, in build order |

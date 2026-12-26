@@ -16,13 +16,14 @@ the auth server folder. With the default `installation.authServer` (`server/auth
 1. Runs the other build scripts in a fixed order (Minecraft server, Drasl auth server, nginx web
    server, mods), stopping at the first failure. It does not build the client launcher:
    `create_mc_client.py` runs on its own, after this script.
-2. Writes the `subnet`, `webServer` and `mcServer` sections of `<servers>/server-config.yaml`,
-   keeping an existing `subnet` and `mcServer.path` value and copying every other section (such as
-   `certs`) unchanged. `mcServer.path` is the Minecraft server's folder, which both generated scripts
-   read at run time.
+2. Writes the `subnet`, `webServer`, `mcServer` and `authServer` sections of
+   `<servers>/server-config.yaml`, keeping an existing `subnet`, `mcServer.path` and
+   `authServer.path` value and copying every other section (such as `certs`) unchanged.
+   `mcServer.path` is the Minecraft server's folder and `authServer.path` the auth server's, which
+   both generated scripts read at run time.
 3. Generates `<servers>/start-servers.ps1`, which finds this machine's IP in the subnet, points the
    Minecraft server, Drasl and nginx at it, starts the auth server and then runs the Minecraft
-   server (found through `mcServer.path`) in the foreground.
+   server (found through `mcServer.path`; the auth server through `authServer.path`) in the foreground.
 4. Generates `<servers>/stop-servers.ps1`, which stops the Minecraft server (over RCON, so it saves)
    and then the auth server.
 5. On Windows, writes the shortcuts `<servers>/start-servers.lnk` and `<servers>/stop-servers.lnk`,
@@ -72,7 +73,7 @@ on their own).
 | Key | Type | Required / default | Meaning | Validation |
 |---|---|---|---|---|
 | `installation.server` | string (path) | optional, default `server/mc` | Minecraft server folder; the value written as `mcServer.path` into a `server-config.yaml` that has none (it is not written into the scripts) | None beyond `installation_dirs` (a falsy value means the default) |
-| `installation.authServer` | string (path) | optional, default `server/auth-server` | Auth server folder (`drasl/`, `nginx/`, `start-auth-server.ps1`, `stop-auth-server.ps1`); written into both scripts as `@@AUTH_DIR@@`; its parent folder is the servers folder | As above |
+| `installation.authServer` | string (path) | optional, default `server/auth-server` | Auth server folder (`drasl/`, `nginx/`, `start-auth-server.ps1`, `stop-auth-server.ps1`); its parent folder is the servers folder, and `./<its folder name>` is written as `authServer.path` into a `server-config.yaml` that has none (it is not written into the scripts) | As above |
 | `webServer.authPort` | int | optional, default `20085` | HTTPS port of the nginx reverse proxy to Drasl; copied into `server-config.yaml` | Must be an `int` (not `bool`), `>= 1`, `<= 65535`, and differ from `webPort` |
 | `webServer.webPort` | int | optional, default `20095` | Not used here, but validated by `web_server_settings` | `int` (not `bool`), `>= 1`, `<= 65535`, differs from `authPort` |
 | `webServer.certValidityYears` | int | optional, default `5` | Not used here, but validated by `web_server_settings` | `int` (not `bool`), `>= 1` |
@@ -85,7 +86,7 @@ ever read from `config.yaml` (CA paths must never be there).
 | File | When | How |
 |---|---|---|
 | `src/config.yaml` | Before step 1 (`configure(load_config())`, for `installation`), step 2 (`load_config()` again, for `webServer`) | UTF-8, `yaml.safe_load` |
-| `<servers>/server-config.yaml` | Step 2, if it exists | `read_text(encoding="utf-8")`; parsed with `yaml.safe_load` only to get `subnet` and `mcServer.path`; also split into blocks as text |
+| `<servers>/server-config.yaml` | Step 2, if it exists | `read_text(encoding="utf-8")`; parsed with `yaml.safe_load` only to get `subnet`, `mcServer.path` and `authServer.path`; also split into blocks as text |
 | `<servers>/start-server.ps1` | Step 3 | Only checked for existence (old name, deleted if present) |
 
 ### 4.3 Environment
@@ -159,14 +160,20 @@ A missing step script makes Python exit with code 2, which is reported the same 
 2. Subnet: `str(existing.get("subnet") or DEFAULT_SUBNET)`; a missing, `null`, empty or otherwise
    falsy value becomes the default. An existing value is therefore kept across re-runs.
 
-   Minecraft server path: if `existing.get("mcServer")` is a mapping, `kept_path` = its
-   `.get("path")`, else `None`. `mc_path` = `str(kept_path)` if `kept_path` is truthy, otherwise
-   `windows_relative(MC_DIR, SERVER_DIR)` (relative to the servers folder, backslash separators;
-   absolute if on another drive; `mc` with the defaults). So a missing `mcServer` section, an
-   `mcServer` that is not a mapping, and a missing, `null` or empty `path` all take the default,
-   and an existing value is kept across re-runs as it is (not checked, not normalised), even if
-   `installation.server` has changed since. `quoted_path` = `'` + `mc_path` with every `'`
-   doubled + `'`: a YAML single-quoted scalar, in which backslashes stay as they are.
+   Server paths, each with `_kept_path(existing, section, default)`: if `existing.get(section)`
+   is a mapping, `kept` = its `.get("path")`, else `None`; the result is `str(kept)` and
+   ` (kept)` if `kept` is truthy, otherwise `default` and `""`. So a missing section, a section
+   that is not a mapping, and a missing, `null` or empty `path` all take the default, and an
+   existing value is kept across re-runs as it is (not checked, not normalised), even if the
+   `installation` folder has changed since.
+   - `mc_path`: section `mcServer`, default `windows_relative(MC_DIR, SERVER_DIR)` (relative to
+     the servers folder, backslash separators; absolute if on another drive; `mc` with the
+     defaults).
+   - `auth_path`: section `authServer`, default `./<AUTH_DIR.name>` (`./auth-server` with the
+     defaults). The servers folder is always `AUTH_DIR`'s parent, so this is the auth server.
+
+   `_quote(path)` = `'` + `path` with every `'` doubled + `'`: a YAML single-quoted scalar, in
+   which backslashes stay as they are.
 3. Validate with `ipaddress.ip_network(subnet, strict=False)`. On `ValueError` raise
    `BuildError("subnet '<subnet>' in <SERVER_CONFIG> is not a subnet like 192.168.1.0/24")` (the
    subnet is shown with Python `repr`, i.e. in quotes). `strict=False` normalises host bits, so
@@ -181,55 +188,49 @@ A missing step script makes Python exit with code 2, which is reported the same 
      before the first key line form a block with key `None` (the header comments).
    - Blocks are returned in file order, each with its exact original text.
 6. `others` = concatenation, in original order, of every block whose key is not `None`, `subnet`,
-   `webServer` or `mcServer`. So the old header is dropped (replaced), the old `subnet`,
-   `webServer` and `mcServer` blocks
+   `webServer`, `mcServer` or `authServer`. So the old header is dropped (replaced), the old `subnet`,
+   `webServer`, `mcServer` and `authServer` blocks
    (including any comments or blank lines that follow them up to the next top-level key) are
    dropped, and every other section, such as `certs`, is copied byte-for-byte, including comments
    and quoting. Duplicated top-level keys are all copied or all dropped by the same rule.
-7. Write the file as `SERVER_CONFIG_HEADER + subnet line + webServer lines + mcServer lines + others`:
+7. Write the file as `SERVER_CONFIG_HEADER + subnet line + webServer lines + mcServer lines + authServer lines + others`:
 
    ```text
    # Settings for start-servers.ps1 and stop-servers.ps1 (in this folder) and
-   # <authServer>/start-auth-server.ps1. create_servers.py writes subnet and mcServer.path (keeping
-   # existing values) and webServer; create_web_server.py adds the certs section with null values if
-   # it is missing. Set the certs paths here: no script overwrites them, and they are not in
-   # src/config.yaml.
+   # <authServer>/start-auth-server.ps1. create_servers.py writes subnet, mcServer.path and
+   # authServer.path (keeping existing values) and webServer; create_web_server.py adds the
+   # certs section with null values if it is missing. Set the certs paths here: no script
+   # overwrites them, and they are not in src/config.yaml.
    subnet: <network>              # this machine's IP is looked up in this subnet
    webServer:
      authPort: <authPort>             # authlib-injector uses https://<IP>:<authPort>/authlib-injector
    mcServer:
-     path: <quoted_path>  # the Minecraft server's folder; relative paths are relative to this folder
+     path: <_quote(mc_path)>  # the Minecraft server's folder; relative paths are relative to this folder
+   authServer:
+     path: <_quote(auth_path)>  # the auth server's folder; relative paths are relative to this folder
    <others>
    ```
 
    Exact spacing: `subnet: {network}` is followed by 14 spaces before `#`; `  authPort: {port}`
-   (two-space indent) is followed by 13 spaces before `#`; `  path: {quoted_path}` (two-space
+   (two-space indent) is followed by 13 spaces before `#`; each `  path: {quoted}` (two-space
    indent) is followed by 2 spaces before `#`. `<network>` is `str()` of the `ip_network` object
-   (e.g. `192.168.1.0/24`). With the defaults the path line is `  path: 'mc'  # ...`. The format is
+   (e.g. `192.168.1.0/24`). With the defaults the path lines are `  path: 'mc'  # ...` and `  path: './auth-server'  # ...`. The format is
    deliberately simple (`key: value` nested by indentation, unquoted except `path`, which is single-quoted so
    any path reads back unchanged) because the PowerShell scripts parse it without a YAML library
    (§7). The servers folder is expected to exist (with the defaults `server/`, which is in the
    repo; `create_web_server.py` creates `<authServer>` inside it).
-8. Log `Wrote subnet (<network>), webServer.authPort (<port>) and mcServer.path (<mc_path>) to <SERVER_CONFIG>`,
-   where `<mc_path>` is followed by ` (kept)` when it was an existing value, e.g.
-   `... and mcServer.path (mc (kept)) to ...`.
+8. Log `Wrote subnet (<network>), webServer.authPort (<port>), mcServer.path (<mc_path>) and authServer.path (<auth_path>) to <SERVER_CONFIG>`,
+   where each path is followed by ` (kept)` when it was an existing value, e.g.
+   `..., mcServer.path (mc (kept)) and authServer.path (./auth-server (kept)) to ...`.
 
 **Step 3 — write `<servers>/start-servers.ps1`.**
 
-1. Fill the template (`_fill`), two placeholders:
-   - Every `@@AUTH_DIR@@` → `windows_relative(AUTH_DIR, SERVER_DIR)` (relative to the servers
-     folder, backslash separators; absolute if on another drive) with every `'` doubled to `''`,
-     because the value sits inside a single-quoted PowerShell string. Since the servers folder is
-     `AUTH_DIR`'s parent, the value is the auth server folder's own name (`auth-server` with the
-     defaults). The relative path lets the servers folder move without regenerating; changing
-     `installation.authServer` requires re-running this script.
-   - Every `@@SERVER_CONFIG_FUNCTIONS@@` → `SERVER_CONFIG_FUNCTIONS` with leading and trailing
-     newlines stripped: the PowerShell functions `Read-ServerConfig` and `Get-McDir` (§7), shared
-     by both templates.
+1. Fill the template (`_fill`), one placeholder: every `@@SERVER_CONFIG_FUNCTIONS@@` →
+   `SERVER_CONFIG_FUNCTIONS` with leading and trailing newlines stripped: the PowerShell functions
+   `Read-ServerConfig` and `Get-ConfigDir` (§7), shared by both templates.
 
-   The Minecraft server's folder is not written into either script: both read `mcServer.path`
-   from `server-config.yaml` at run time, so it can be changed there without re-running this
-   script.
+   No folder is written into either script: both read `mcServer.path` and `authServer.path` from
+   `server-config.yaml` at run time, so they can be changed there without re-running this script.
 2. Write the filled template (§7.1) as UTF-8 with BOM and CRLF line endings. The BOM is required:
    Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
 3. Log `Wrote <START_SCRIPT>`.
@@ -277,15 +278,9 @@ steps below, then `[CmdletBinding()] param()` (no parameters), `Set-StrictMode -
 `$ErrorActionPreference = 'Stop'`. `$ServerDir = $PSScriptRoot` (the servers folder),
 `$ServerConfig = Join-Path $ServerDir 'server-config.yaml'`.
 
-Both resolve the auth server folder the same way, from the path written in by `create_servers.py`:
-
-```powershell
-$AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
-```
-
-The Minecraft server folder `$McDir` is not written in: each script sets it after reading
-`server-config.yaml`, with `$McDir = Get-McDir <config>` (`mcServer.path`), and only then defines
-the paths inside it.
+No server folder is written in: each script sets `$McDir` and `$AuthDir` after reading
+`server-config.yaml`, with `Get-ConfigDir <config> 'mcServer.path'` and
+`Get-ConfigDir <config> 'authServer.path'`, and only then defines the paths inside them.
 
 Each defines `Write-Step($Message)` → `Write-Host "[start-servers] $Message"` (or
 `[stop-servers] `) and `Stop-WithError($Message)` → `Write-Host "[<prefix>] ERROR: $Message"` in red,
@@ -296,7 +291,7 @@ After those, both contain the shared functions (`SERVER_CONFIG_FUNCTIONS`, inser
 `@@SERVER_CONFIG_FUNCTIONS@@`):
 
 **`Read-ServerConfig([string]$Path)`** reads `server-config.yaml` into a hashtable with keys like
-`subnet`, `webServer.authPort`, `mcServer.path`, `certs.ica.key`:
+`subnet`, `webServer.authPort`, `mcServer.path`, `authServer.path`, `certs.ica.key`:
 
 - Read lines with `Get-Content -LiteralPath`. Skip lines matching `^\s*(#|$)` (comments, blank).
 - Every other line must match `^(\s*)([^:\s#]+)\s*:\s*(.*)$` (indent, key, rest), else
@@ -314,10 +309,11 @@ After those, both contain the shared functions (`SERVER_CONFIG_FUNCTIONS`, inser
   nothing. Any other value is stored as `values[<name>]`, so a quoted `''` or a plain `null` is
   stored as `''`.
 
-**`Get-McDir($Config)`** returns the Minecraft server folder as a full path:
+**`Get-ConfigDir($Config, [string]$Key)`** returns a folder from the config (`mcServer.path` or
+`authServer.path`) as a full path:
 
-- `$path` = `$Config['mcServer.path']` if the key exists, else `''`.
-- If `$path` is empty: `Stop-WithError "mcServer.path is not set in <ServerConfig>"`.
+- `$path` = `$Config[$Key]` if the key exists, else `''`.
+- If `$path` is empty: `Stop-WithError "<Key> is not set in <ServerConfig>"`.
 - If it is not rooted (`[System.IO.Path]::IsPathRooted`), join it to `$ServerDir`: a relative
   path is relative to the scripts' folder, not the current directory.
 - Return `[System.IO.Path]::GetFullPath($path)`. Whether the folder exists is not checked here.
@@ -331,19 +327,21 @@ trust; the auth server is started first because `run.bat` runs in the foreground
 authlib-injector fetches `https://<IP>:<authPort>/authlib-injector` when the server starts; and
 `-javaagent` goes into `user_jvm_args.txt` because `run.bat` passes its own arguments to Minecraft,
 not to Java. Example: `powershell -ExecutionPolicy Bypass -File server\start-servers.ps1`.
-Its description says it reads `subnet`, `webServer.authPort` and `mcServer.path` (the Minecraft
-server's folder) from `server-config.yaml`, next to the script, and names the Minecraft files as
+Its description says it reads `subnet`, `webServer.authPort`, `mcServer.path` (the Minecraft
+server's folder) and `authServer.path` (the auth server's folder) from `server-config.yaml`, next
+to the script, and names the Minecraft files as
 `<mcServer.path>\server.properties`, `<mcServer.path>\user_jvm_args.txt` and
 `<mcServer.path>\run.bat`.
 
-Paths (`$McDir` is set in step 2; the four paths under it are defined only then):
+Paths (`$AuthDir` and `$McDir` are set in step 2; the paths under them are defined only then):
 
 | Variable | Value |
 |---|---|
 | `$ServerConfig` | `$ServerDir\server-config.yaml` |
 | `$LastIpFile` | `$ServerDir\lastIp` |
+| `$AuthDir` | `Get-ConfigDir $config 'authServer.path'` |
 | `$StartAuthScript` | `$AuthDir\start-auth-server.ps1` |
-| `$McDir` | `Get-McDir $config` (`mcServer.path`) |
+| `$McDir` | `Get-ConfigDir $config 'mcServer.path'` |
 | `$ServerProperties` | `$McDir\server.properties` |
 | `$UserJvmArgs` | `$McDir\user_jvm_args.txt` |
 | `$RunBat` | `$McDir\run.bat` |
@@ -358,15 +356,20 @@ if `$LASTEXITCODE -ne 0`, and returns the output. It is currently not called.
 
 Steps, in order:
 
-1. **Check required files.** For each of `$ServerConfig`, `$StartAuthScript`, `$DraslConfig`
-   (this order), if `Test-Path -LiteralPath` fails:
-   `Stop-WithError "<path> does not exist; run src/create_servers.py"`.
+1. **Check `server-config.yaml`.** If `$ServerConfig` does not exist:
+   `Stop-WithError "<ServerConfig> does not exist; run src/create_servers.py"`.
 
-2. **Read `server-config.yaml` and find the Minecraft server.**
+2. **Read `server-config.yaml` and find the servers.**
    - `$config = Read-ServerConfig $ServerConfig` (§7).
    - For `subnet` and `webServer.authPort` (this order): if the key is missing or its value is
      empty, `Stop-WithError "<key> is not set in <ServerConfig>"`.
-   - `$McDir = Get-McDir $config` (`mcServer.path is not set in <ServerConfig>` if it is missing
+   - `$AuthDir = Get-ConfigDir $config 'authServer.path'` (`authServer.path is not set in <ServerConfig>`
+     if it is missing or empty; a relative path is resolved against `$ServerDir`). Define
+     `$StartAuthScript`, `$DraslConfig` and `$DraslExe` under it. For each of `$StartAuthScript`,
+     `$DraslConfig` (this order), if `Test-Path -LiteralPath` fails:
+     `Stop-WithError "<path> does not exist; check authServer.path in <ServerConfig>, or run src/create_servers.py"`.
+     Log `Auth server: <AuthDir> (authServer.path)`.
+   - `$McDir = Get-ConfigDir $config 'mcServer.path'` (`mcServer.path is not set in <ServerConfig>` if it is missing
      or empty; a relative path is resolved against `$ServerDir`).
    - Define `$ServerProperties`, `$UserJvmArgs`, `$RunBat` and `$AuthlibInjector` under `$McDir`
      (table above). For each of `$ServerProperties`, `$RunBat`, `$AuthlibInjector` (this order), if
@@ -486,7 +489,7 @@ otherwise the exit code of `run.bat`.
 Help synopsis: "Stops what start-servers.ps1 started, in reverse order: the Minecraft server, then
 the auth server." The help describes the two steps below (naming the files as
 `<mcServer.path>\run.bat` and `<mcServer.path>\server.properties`, with mcServer.path read from
-`server-config.yaml`, next to the script) and states "Nothing running is not an error." Example:
+`server-config.yaml`, next to the script, and running `stop-auth-server.ps1` in authServer.path) and states "Nothing running is not an error." Example:
 `powershell -ExecutionPolicy Bypass -File server\stop-servers.ps1`.
 
 Paths and constants: `$ServerConfig = $ServerDir\server-config.yaml`,
@@ -526,9 +529,11 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
 
 1. If `$ServerConfig` does not exist (`Test-Path -LiteralPath`):
    `Stop-WithError "<ServerConfig> does not exist; run src/create_servers.py"`. Nothing is stopped.
-2. `$McDir = Get-McDir (Read-ServerConfig $ServerConfig)` (§7): exits 1 with
-   `mcServer.path is not set in <ServerConfig>` if it is missing or empty, again before anything
-   is stopped. Only `mcServer.path` is required; `subnet` and the other keys are not checked.
+2. `$config = Read-ServerConfig $ServerConfig` (§7), `$McDir = Get-ConfigDir $config 'mcServer.path'`,
+   then `$AuthDir = Get-ConfigDir $config 'authServer.path'` and
+   `$StopAuthScript = $AuthDir\stop-auth-server.ps1`: exits 1 with `<key> is not set in <ServerConfig>`
+   if either is missing or empty, again before anything is stopped. Only these two keys are
+   required; `subnet` and the other keys are not checked.
 3. `$ServerProperties = Join-Path $McDir 'server.properties'`. If it does not exist:
    `Stop-WithError "<ServerProperties> does not exist; check mcServer.path in <ServerConfig>, or run src/create_servers.py"`.
    Nothing is stopped: without it there is no RCON to stop the server cleanly, and `mcServer.path`
@@ -589,12 +594,13 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
   `installation.server` later does not move it: edit `mcServer.path` (or remove it, to get the new
   default) as well; `webServer` is rewritten from `config.yaml`; the header is replaced; every
   other section (`certs`) is kept byte-for-byte. Comments a user adds inside or after the
-  `subnet`/`webServer`/`mcServer` blocks, or in the header, are lost.
-- Changing `mcServer.path` by hand takes effect at the next `start-servers.ps1` or
+  `subnet`/`webServer`/`mcServer`/`authServer` blocks, or in the header, are lost.
+- An existing non-empty `authServer.path` is kept the same way.
+- Changing `mcServer.path` or `authServer.path` by hand takes effect at the next `start-servers.ps1` or
   `stop-servers.ps1` run; no regeneration is needed.
 - Changing `installation.authServer` moves the servers folder too: the next run writes
   `server-config.yaml` and both scripts into the new parent folder (a new `server-config.yaml`
-  there gets the default `subnet` and `mcServer.path`) and leaves the files in the old folder alone.
+  there gets the default `subnet`, `mcServer.path` and `authServer.path`) and leaves the files in the old folder alone.
 - `<servers>/start-server.ps1` (old name) is deleted if present.
 - `<servers>/lastIp` is never touched by `create_servers.py`. Delete it to make `start-servers.ps1`
   treat the IP as changed (rewrite `server-ip`, reissue the certificate, reset the listen IP). If
@@ -622,9 +628,11 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
 
 | Condition | Message |
 |---|---|
-| `server-config.yaml`, `start-auth-server.ps1` or Drasl's `config.toml` missing | `<path> does not exist; run src/create_servers.py` |
+| `server-config.yaml` missing | `<path> does not exist; run src/create_servers.py` |
 | Unparseable `server-config.yaml` line | `Cannot read this line of <path>: <line>` |
 | `subnet` or `webServer.authPort` missing/empty | `<key> is not set in <ServerConfig>` |
+| `authServer.path` missing/empty | `authServer.path is not set in <ServerConfig>` |
+| `start-auth-server.ps1` or Drasl's `config.toml` missing under `authServer.path` | `<path> does not exist; check authServer.path in <ServerConfig>, or run src/create_servers.py` |
 | `mcServer.path` missing/empty | `mcServer.path is not set in <ServerConfig>` |
 | `server.properties`, `run.bat` or `authlib-injector.jar` missing under `mcServer.path` | `<path> does not exist; check mcServer.path in <ServerConfig>, or run src/create_servers.py` |
 | Malformed subnet | `subnet '<subnet>' in <ServerConfig> is not a subnet like 192.168.1.0/24` |
@@ -640,7 +648,7 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
 |---|---|
 | `server-config.yaml` missing | `<ServerConfig> does not exist; run src/create_servers.py` (nothing stopped) |
 | Unparseable `server-config.yaml` line | `Cannot read this line of <path>: <line>` (nothing stopped) |
-| `mcServer.path` missing/empty | `mcServer.path is not set in <ServerConfig>` (nothing stopped) |
+| `mcServer.path` or `authServer.path` missing/empty | `<key> is not set in <ServerConfig>` (nothing stopped) |
 | `<mcServer.path>\server.properties` missing | `<path> does not exist; check mcServer.path in <ServerConfig>, or run src/create_servers.py` (nothing stopped) |
 | A NeoForge server's working directory can't be read | `Cannot read the working directory of NeoForge server PID <pid>; leaving it alone` (not an error; that process is skipped) |
 | Minecraft server not running | `The Minecraft server is not running` (not an error; continues) |
@@ -651,7 +659,7 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
 | No exit within 60 s after `stop` | `The Minecraft server did not exit within 60 seconds`, then forced stop |
 | Forced stop (warning, yellow) | `[stop-servers] Stopping the Minecraft server forcefully: changes since its last autosave are lost` |
 | Still running 15 s after forced stop | `The Minecraft server is still running` |
-| `stop-auth-server.ps1` missing | `<path> does not exist; run src/create_web_server.py` |
+| `stop-auth-server.ps1` missing under `authServer.path` | `<path> does not exist; check authServer.path in <ServerConfig>, or run src/create_web_server.py` |
 | `stop-auth-server.ps1` fails | `stop-auth-server.ps1 failed (exit code <code>)` |
 
 ## 10. Constraints and invariants
@@ -673,10 +681,8 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
   CRLF. Files the scripts write (`server.properties`, `config.toml`, `user_jvm_args.txt`,
   `lastIp`): UTF-8 without BOM via `[System.IO.File]::WriteAllText` (PowerShell 5.1's
   `Set-Content`/`Out-File` would write ANSI or a BOM, which Java and Drasl do not expect).
-- The `@@AUTH_DIR@@` value is inserted into a single-quoted string with `'` doubled; it is
-  relative to the servers folder and resolved at run time from `$PSScriptRoot`. The Minecraft
-  server folder is never written into a script: it is `mcServer.path`, read at run time, and a
-  relative `mcServer.path` is resolved from `$PSScriptRoot` too.
+- The server folders are never written into a script: they are `mcServer.path` and
+  `authServer.path`, read at run time, and a relative value is resolved from `$PSScriptRoot`.
 - `start-servers.ps1`, `stop-servers.ps1`, their shortcuts, `server-config.yaml` and `lastIp` always share one
   folder, the parent of `installation.authServer`.
 - PowerShell pitfalls the templates avoid deliberately:
@@ -704,18 +710,17 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
    and both `.ps1` files untouched.
 3. With no `server-config.yaml`, the written file starts with the five header lines, then
    `subnet: 192.168.1.0/24 ...`, `webServer:`, `  authPort: 20085 ...`, `mcServer:`,
-   `  path: 'mc'  # ...` (with default config), and the log line ends
-   `mcServer.path (mc) to <SERVER_CONFIG>`. (`create_web_server.py` will normally have added `certs`
+   `  path: 'mc'  # ...`, `authServer:`, `  path: './auth-server'  # ...` (with default config),
+   and the log line ends `mcServer.path (mc) and authServer.path (./auth-server) to <SERVER_CONFIG>`. (`create_web_server.py` will normally have added `certs`
    first, which then follows.)
 4. With `subnet: 10.0.0.5/8` and a `certs` section with comments and quoted values, a re-run writes
    `subnet: 10.0.0.0/8` and the `certs` block byte-identical, after `webServer`.
 5. `subnet: nonsense` → `ERROR: subnet 'nonsense' in ...server-config.yaml is not a subnet like 192.168.1.0/24`, exit 1.
 6. Changing `webServer.authPort` in `config.yaml` and re-running updates `authPort` in
    `server-config.yaml`.
-7. With default `installation`, both generated scripts contain `Join-Path $ServerDir 'auth-server'`,
-   neither contains `@@`, and both contain `function Read-ServerConfig` and `function Get-McDir`;
-   both files start with the UTF-8 BOM `EF BB BF` and use CRLF; an `installation.authServer` whose
-   folder name contains `'` appears with `''`.
+7. Neither generated script contains `@@` or a server folder path, both contain
+   `function Read-ServerConfig` and `function Get-ConfigDir`, and both files start with the UTF-8
+   BOM `EF BB BF` and use CRLF.
 8. A pre-existing `<servers>/start-server.ps1` is deleted.
 8a. On Windows, `<servers>/start-servers.lnk` and `stop-servers.lnk` exist after the run, each with
     the target, arguments and start folder of step 5. Running a shortcut's command line with a
@@ -725,8 +730,8 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
    writes `  path: 'D:\games\mc'  # ...`, logs `mcServer.path (D:\games\mc (kept))`, and ignores
    `installation.server`. A path containing `'` is written with `''`.
 10. With `installation.authServer: srv/auth`, `server-config.yaml`, `start-servers.ps1` and
-    `stop-servers.ps1` are written into `<root>/srv`, `@@AUTH_DIR@@` is `auth`, and a new
-    `server-config.yaml` there gets `mcServer.path` = `windows_relative(installation.server, <root>/srv)`
+    `stop-servers.ps1` are written into `<root>/srv`, and a new `server-config.yaml` there gets
+    `authServer.path` = `./auth` and `mcServer.path` = `windows_relative(installation.server, <root>/srv)`
     (e.g. `..\server\mc` with the default `installation.server`).
 11. `start-servers.ps1` on a machine with an address in the subnet, first run (no `lastIp`): sets
    `server-ip=<ip>` in `server.properties` (other lines unchanged, LF endings), sets
@@ -734,6 +739,7 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
    `config.toml`, runs `start-auth-server.ps1 <ip>`, writes `lastIp`, writes exactly one marker
    block with `-javaagent:authlib-injector.jar=https://<ip>:<authPort>/authlib-injector` in
    `user_jvm_args.txt`, and runs `run.bat` from `server\mc`, after logging
+   `Auth server: <full path of server\auth-server> (authServer.path)` and
    `Minecraft server: <full path of server\mc> (mcServer.path)`.
 12. Second run with the same IP: `server.properties` unchanged, log `(unchanged)`,
     `Drasl's BaseURL is already ...`, `start-auth-server.ps1` called without an argument, still one
@@ -747,10 +753,15 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
     stops the auth server.
 16. `stop-servers.ps1` with nothing running: `The Minecraft server is not running`, then the auth
     server stop; exit 0.
-17. With `mcServer.path` removed (or `path: ''`, `null` or `~`) from `server-config.yaml`, both
-    `start-servers.ps1` and `stop-servers.ps1` print
-    `ERROR: mcServer.path is not set in <full path of server-config.yaml>` and exit 1, before
-    changing, starting or stopping anything.
+17. With `mcServer.path` (or `authServer.path`) removed, or set to `''`, `null` or `~`, in
+    `server-config.yaml`, both `start-servers.ps1` and `stop-servers.ps1` print
+    `ERROR: mcServer.path is not set in <full path of server-config.yaml>` (or `authServer.path`)
+    and exit 1, before changing, starting or stopping anything.
+17a. With `authServer.path` pointing at a folder without `start-auth-server.ps1`,
+    `start-servers.ps1` prints `ERROR: <folder>\start-auth-server.ps1 does not exist; check authServer.path in <ServerConfig>, or run src/create_servers.py`
+    and exits 1; `stop-servers.ps1` stops the Minecraft server, then prints
+    `ERROR: <folder>\stop-auth-server.ps1 does not exist; check authServer.path in <ServerConfig>, or run src/create_web_server.py`
+    and exits 1.
 18. With a relative `mcServer.path` (e.g. `'mc'` or `'..\other\mc'`), both scripts resolve it
     against their own folder, not the current directory: running them from another working
     directory uses `<servers>\mc` (or `<servers>\..\other\mc`, normalised), as shown in

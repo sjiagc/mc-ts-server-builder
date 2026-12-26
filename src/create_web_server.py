@@ -15,7 +15,7 @@ Steps:
      also the server_name.
   4. Write <authServer>/start-auth-server.ps1, which takes an optional IP to listen on and:
        - with an IP: generates server.key and server.crt (full chain), signed by the ICA (with
-         openssl), into <authServer>/nginx/certs, and sets that IP in the listen and server_name
+         openssl, found on PATH when it runs), into <authServer>/nginx/certs, and sets that IP in the listen and server_name
          lines of nginx.conf;
          without one: keeps the key, certificate and listen IP it has;
        - publishes the root CA and ICA certificates (certs.rca.cert, certs.ica.cert) as
@@ -25,7 +25,7 @@ Steps:
        - starts Drasl (<authServer>/drasl), and starts nginx (restarting it if given an IP);
        - checks that both ports answer over TLS 1.3 with that certificate.
      Deciding whether the IP changed is up to the caller (start-servers.ps1, next to <authServer>).
-     The webServer settings, Drasl's ListenAddress and the openssl path are written into it; it
+     The webServer settings and Drasl's ListenAddress are written into it; it
      does not read config.yaml. Re-run this script after changing them. The CA paths are read
      at run time from the certs section of the server-config.yaml given with -ServerConfig, which
      start-servers.ps1 passes.
@@ -352,19 +352,9 @@ def write_nginx_conf(settings: dict, upstream: str, listen_host: str) -> None:
 # --- start-auth-server.ps1 ---------------------------------------------------------------
 
 
-def find_openssl() -> str:
-    # Prefer the openssl that comes with this Python environment (conda: Library/bin).
-    bundled = Path(sys.prefix) / "Library" / "bin" / "openssl.exe"
-    if bundled.exists():
-        return str(bundled)
-    return shutil.which("openssl") or ""
-
-
 def write_start_script(settings: dict, upstream: str, intro: dict) -> None:
-    openssl = find_openssl()
     drasl_host, _, drasl_port = upstream.rpartition(":")
     values = {
-        "OPENSSL": openssl,
         "AUTH_PORT": str(settings["authPort"]),
         "WEB_PORT": str(settings["webPort"]),
         "CERT_VALIDITY_YEARS": str(settings["certValidityYears"]),
@@ -384,8 +374,9 @@ def write_start_script(settings: dict, upstream: str, intro: dict) -> None:
     # BOM: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
     START_SCRIPT.write_text(text, encoding="utf-8-sig", newline="\r\n")
     log(f"Wrote {START_SCRIPT}")
-    if not openssl:
-        log("  openssl was not found: install it and re-run before using the script")
+    # The script looks openssl up on PATH when it runs, on the machine that runs it.
+    if not shutil.which("openssl"):
+        log("  openssl is not on PATH here: start-auth-server.ps1 needs it to issue a certificate")
 
 
 def write_intro_template() -> None:
@@ -456,8 +447,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# From src/config.yaml and create_web_server.py when this script was generated.
-$OpenSsl = '@@OPENSSL@@'
+# From src/config.yaml when this script was generated.
 $AuthPort = @@AUTH_PORT@@
 $WebPort = @@WEB_PORT@@
 $CertValidityYears = @@CERT_VALIDITY_YEARS@@
@@ -639,7 +629,10 @@ if (-not $newIp) {
     if (-not $haveCert) { Stop-WithError "There is no server key and certificate in $CertsDir yet: pass the IP to listen on" }
     Write-Step "Keeping the server key and certificate in $CertsDir and the listen IP $ipText"
 } else {
-    if (-not $OpenSsl) { Stop-WithError 'openssl was not found when create_web_server.py generated this script' }
+    $OpenSsl = @(Get-Command openssl -CommandType Application -ErrorAction SilentlyContinue)
+    if ($OpenSsl.Count -eq 0) { Stop-WithError 'openssl was not found on PATH; install it to issue the server certificate' }
+    $OpenSsl = $OpenSsl[0].Source
+    Write-Step "Using $OpenSsl"
     # Not $serverConfig: PowerShell names ignore case, so that would overwrite $ServerConfig.
     $configValues = Read-ServerConfig $ServerConfig
     foreach ($key in 'certs.ica.key', 'certs.ica.keyPasswordDpapiFile', 'certs.ica.cert') {
@@ -1091,10 +1084,10 @@ if ($drasl.Count -eq 0) {
 
 SERVER_CONFIG_HEADER = (
     "# Settings for start-servers.ps1 and stop-servers.ps1 (in this folder) and\n"
-    "# <authServer>/start-auth-server.ps1. create_servers.py writes subnet and mcServer.path (keeping\n"
-    "# existing values) and webServer; create_web_server.py adds the certs section with null values if\n"
-    "# it is missing. Set the certs paths here: no script overwrites them, and they are not in\n"
-    "# src/config.yaml.\n"
+    "# <authServer>/start-auth-server.ps1. create_servers.py writes subnet, mcServer.path and\n"
+    "# authServer.path (keeping existing values) and webServer; create_web_server.py adds the\n"
+    "# certs section with null values if it is missing. Set the certs paths here: no script\n"
+    "# overwrites them, and they are not in src/config.yaml.\n"
 )
 # (indent, key, comment) of each line of the certs section; values are filled in by certs_section().
 CERTS_SECTION_LINES = [

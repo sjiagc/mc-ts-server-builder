@@ -49,8 +49,8 @@ paths:
 
 It returns `dirs["authServer"].parent`, where `dirs` is the result of `installation_dirs`: the
 *servers folder*, next to the auth server folder. It holds the files that run both servers:
-`start-servers.ps1`, `stop-servers.ps1`, `server-config.yaml` (whose `mcServer.path` points to the
-Minecraft server) and `lastIp`. With the default `installation.authServer` it is `<root>/server`.
+`start-servers.ps1`, `stop-servers.ps1`, `server-config.yaml` (whose `mcServer.path` and
+`authServer.path` point to the two servers) and `lastIp`. With the default `installation.authServer` it is `<root>/server`.
 Below, `<servers>` stands for it. There is no fixed constant for it: it moves with
 `installation.authServer`.
 
@@ -104,7 +104,7 @@ A tool's location is found with `shutil.which`. If it isn't on PATH:
   `config.yaml`, resolve against `ROOT_DIR`. Every subprocess gets an explicit `cwd`.
 - **Generated PowerShell scripts resolve relative paths against their own folder,**
   `$PSScriptRoot`, including paths read from `<servers>/server-config.yaml` (such as
-  `mcServer.path` and the `certs` paths). Paths that a
+  `mcServer.path`, `authServer.path` and the `certs` paths). Paths that a
   generating script writes into them are relative to the generated script's folder, made with
   `windows_relative`, and turned back into full paths at run time with
   `[System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '<relative>'))`.
@@ -174,8 +174,8 @@ scripts convert them with `str()`, because YAML reads `26.3` as a number.
 
 This file holds settings for this machine. It is in `<servers>`, next to `start-servers.ps1` and
 `stop-servers.ps1` (with the defaults `server/server-config.yaml`). It is git-ignored, and both
-the user and scripts write it. `start-servers.ps1` reads `subnet`, `webServer.authPort` and
-`mcServer.path`; `stop-servers.ps1` reads `mcServer.path`; `<authServer>/start-auth-server.ps1`
+the user and scripts write it. `start-servers.ps1` reads `subnet`, `webServer.authPort`,
+`mcServer.path` and `authServer.path`; `stop-servers.ps1` reads `mcServer.path` and `authServer.path`; `<authServer>/start-auth-server.ps1`
 reads the `certs` paths: `certs.ica.key`, `keyPasswordDpapiFile` and `cert` to issue the server
 certificate, and `certs.rca.cert` and `certs.ica.cert` to publish the two certificates in
 `<authServer>/www/cert`.
@@ -187,6 +187,8 @@ webServer:
   authPort: 20085             # comment
 mcServer:
   path: 'mc'  # comment       (the Minecraft server's folder; relative to <servers>)
+authServer:
+  path: './auth-server'  # comment  (the auth server's folder; relative to <servers>)
 certs:                        # comment
   rca:                        # the root CA
     cert: <path or null>
@@ -223,6 +225,7 @@ block, comments and quoting included, exactly as it is.
 | `subnet` | `create_servers.py` | an existing value is kept; otherwise `192.168.1.0/24` |
 | `webServer` | `create_servers.py` | `authPort` from `config.yaml` |
 | `mcServer` | `create_servers.py`, then the user | `path`: an existing non-empty value is kept as it is; otherwise `installation.server` relative to `<servers>` (`mc` with the defaults). Always written single-quoted |
+| `authServer` | `create_servers.py`, then the user | `path`: an existing non-empty value is kept as it is; otherwise `./<folder name of installation.authServer>` (`./auth-server` with the defaults). Always written single-quoted |
 | `certs` | `create_web_server.py` (if missing), then the user | added with `null` values only if there is no `certs` block; a top-level `ica` block (the earlier layout) is replaced by a `certs` block with its values; never changed after that |
 
 ## 6. Who writes what

@@ -5,18 +5,18 @@ Steps:
   1. Run create_mc_server.py, create_auth_server.py, create_web_server.py and setup_mods.py,
      in that order, stopping at the first that fails. They install into the folders in the
      installation section of src/config.yaml (create_mc_server.py also downloads authlib-injector).
-  2. Write subnet, webServer and mcServer into server-config.yaml, for start-servers.ps1 and
+  2. Write subnet, webServer, mcServer and authServer into server-config.yaml, for start-servers.ps1 and
      stop-servers.ps1:
        subnet             the subnet to find this machine's IP in (default 192.168.1.0/24;
                           an existing value is kept when this script re-runs)
        webServer.authPort copied from src/config.yaml
        mcServer.path      the Minecraft server's folder (default installation.server, relative to
                           this folder; an existing value is kept when this script re-runs)
+       authServer.path    the auth server's folder (default ./<name of installation.authServer>,
+                          ./auth-server by default; an existing value is kept when this script re-runs)
      Other sections, such as certs (added by create_web_server.py), are copied unchanged.
   3. Write start-servers.ps1, which starts the auth server and then the Minecraft server (see its
-     help). The path to installation.authServer is written into it, relative to the script's
-     folder: re-run this script after changing it. The Minecraft server is found at run time
-     through mcServer.path.
+     help). It finds both servers at run time, through authServer.path and mcServer.path.
   4. Write stop-servers.ps1, which stops them in reverse order: the Minecraft server (over RCON,
      so it saves first), then the auth server through stop-auth-server.ps1.
   5. On Windows, write the shortcuts "start-servers.lnk" and "stop-servers.lnk" next to the two
@@ -46,7 +46,7 @@ from installation import ROOT_DIR, SRC_DIR, installation_dirs, servers_dir, wind
 
 # Set from the installation section of config.yaml by configure().
 MC_DIR = Path()       # installation.server: the default for mcServer.path
-AUTH_DIR = Path()     # installation.authServer
+AUTH_DIR = Path()     # installation.authServer: the default for authServer.path
 SERVER_DIR = Path()   # its parent: start-servers.ps1, stop-servers.ps1, server-config.yaml, lastIp
 SERVER_CONFIG = Path()
 START_SCRIPT = Path()
@@ -95,14 +95,13 @@ def run_steps() -> None:
 
 
 def write_server_config() -> None:
-    """Write subnet, webServer and mcServer into server-config.yaml; every other section is copied unchanged."""
+    """Write subnet, webServer, mcServer and authServer into server-config.yaml; every other section is copied unchanged."""
     text = SERVER_CONFIG.read_text(encoding="utf-8") if SERVER_CONFIG.exists() else ""
     existing = (yaml.safe_load(text) or {}) if text.strip() else {}
     subnet = str(existing.get("subnet") or DEFAULT_SUBNET)
-    mc_server = existing.get("mcServer")
-    kept_path = mc_server.get("path") if isinstance(mc_server, dict) else None
-    mc_path = str(kept_path) if kept_path else windows_relative(MC_DIR, SERVER_DIR)
-    quoted_path = "'" + mc_path.replace("'", "''") + "'"  # YAML single quotes: backslashes stay as they are
+    mc_path, mc_kept = _kept_path(existing, "mcServer", windows_relative(MC_DIR, SERVER_DIR))
+    # The auth server is always in this folder (installation.authServer's parent).
+    auth_path, auth_kept = _kept_path(existing, "authServer", f"./{AUTH_DIR.name}")
     try:
         network = ipaddress.ip_network(subnet, strict=False)
     except ValueError as error:
@@ -111,7 +110,7 @@ def write_server_config() -> None:
     auth_port = web_server_settings(load_config())["authPort"]
     # Sections this script does not own (such as certs) are kept exactly as they are.
     others = "".join(
-        block for key, block in split_server_config(text) if key not in (None, "subnet", "webServer", "mcServer")
+        block for key, block in split_server_config(text) if key not in (None, "subnet", "webServer", "mcServer", "authServer")
     )
     # Kept simple: the PowerShell scripts read it without a YAML library.
     SERVER_CONFIG.write_text(
@@ -120,21 +119,32 @@ def write_server_config() -> None:
         + "webServer:\n"
         + f"  authPort: {auth_port}             # authlib-injector uses https://<IP>:<authPort>/authlib-injector\n"
         + "mcServer:\n"
-        + f"  path: {quoted_path}  # the Minecraft server's folder; relative paths are relative to this folder\n"
+        + f"  path: {_quote(mc_path)}  # the Minecraft server's folder; relative paths are relative to this folder\n"
+        + "authServer:\n"
+        + f"  path: {_quote(auth_path)}  # the auth server's folder; relative paths are relative to this folder\n"
         + others,
         encoding="utf-8",
     )
-    kept = " (kept)" if kept_path else ""
-    log(f"Wrote subnet ({network}), webServer.authPort ({auth_port}) and mcServer.path ({mc_path}{kept}) to {SERVER_CONFIG}")
+    log(f"Wrote subnet ({network}), webServer.authPort ({auth_port}), mcServer.path ({mc_path}{mc_kept}) "
+        f"and authServer.path ({auth_path}{auth_kept}) to {SERVER_CONFIG}")
+
+
+def _kept_path(existing: dict, section: str, default: str) -> tuple[str, str]:
+    """<section>.path from the existing server-config.yaml, or default; and " (kept)" if it was kept."""
+    block = existing.get(section)
+    kept = block.get("path") if isinstance(block, dict) else None
+    return (str(kept), " (kept)") if kept else (default, "")
+
+
+def _quote(path: str) -> str:
+    return "'" + path.replace("'", "''") + "'"  # YAML single quotes: backslashes stay as they are
 
 
 # --- 3. start-servers.ps1 ----------------------------------------------------------------------
 
 
 def _fill(template: str) -> str:
-    """Write installation.authServer, relative to the script's folder, and the shared functions into a template."""
-    # The value goes into a single-quoted PowerShell string: double any quote.
-    template = template.replace("@@AUTH_DIR@@", windows_relative(AUTH_DIR, SERVER_DIR).replace("'", "''"))
+    """Write the shared functions into a template."""
     return template.replace("@@SERVER_CONFIG_FUNCTIONS@@", SERVER_CONFIG_FUNCTIONS.strip("\n"))
 
 
@@ -169,11 +179,11 @@ function Read-ServerConfig([string]$Path) {
     return $values
 }
 
-function Get-McDir($Config) {
-    # mcServer.path from server-config.yaml, as a full path; a relative path is relative to this
-    # script's folder.
-    $path = if ($Config.ContainsKey('mcServer.path')) { $Config['mcServer.path'] } else { '' }
-    if (-not $path) { Stop-WithError "mcServer.path is not set in $ServerConfig" }
+function Get-ConfigDir($Config, [string]$Key) {
+    # A folder from server-config.yaml (mcServer.path or authServer.path), as a full path; a
+    # relative path is relative to this script's folder.
+    $path = if ($Config.ContainsKey($Key)) { $Config[$Key] } else { '' }
+    if (-not $path) { Stop-WithError "$Key is not set in $ServerConfig" }
     if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $ServerDir $path }
     return [System.IO.Path]::GetFullPath($path)
 }
@@ -195,8 +205,9 @@ START_SCRIPT_TEMPLATE = r'''# Generated by src/create_servers.py. Changes here a
 Starts the auth server (Drasl behind nginx), then the Minecraft server, on this machine's IP.
 
 .DESCRIPTION
-Reads subnet, webServer.authPort and mcServer.path (the Minecraft server's folder) from
-server-config.yaml, next to this script.
+Reads subnet, webServer.authPort, mcServer.path (the Minecraft server's folder) and
+authServer.path (the auth server's folder, <authServer> below) from server-config.yaml, next to
+this script.
 
 1. Finds this machine's IP address in the subnet.
 2. Compares it with the IP in lastIp, saved by the last successful start.
@@ -232,12 +243,8 @@ $ErrorActionPreference = 'Stop'
 $ServerDir = $PSScriptRoot
 $ServerConfig = Join-Path $ServerDir 'server-config.yaml'
 $LastIpFile = Join-Path $ServerDir 'lastIp'
-# installation.authServer, written in by create_servers.py. The Minecraft server's folder is
-# mcServer.path in server-config.yaml: $McDir and the files in it are set after reading it.
-$AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
-$StartAuthScript = Join-Path $AuthDir 'start-auth-server.ps1'
-$DraslConfig = Join-Path $AuthDir 'drasl\config.toml'
-$DraslExe = Join-Path $AuthDir 'drasl\drasl.exe'
+# The servers' folders are mcServer.path and authServer.path in server-config.yaml: $McDir,
+# $AuthDir and the files in them are set after reading it.
 
 function Write-Step([string]$Message) { Write-Host "[start-servers] $Message" }
 
@@ -350,14 +357,22 @@ function Set-DraslAddress([string]$BaseUrl, [string]$Domain) {
 
 # --- settings and IP ------------------------------------------------------------------------
 
-foreach ($required in $ServerConfig, $StartAuthScript, $DraslConfig) {
-    if (-not (Test-Path -LiteralPath $required)) { Stop-WithError "$required does not exist; run src/create_servers.py" }
-}
+if (-not (Test-Path -LiteralPath $ServerConfig)) { Stop-WithError "$ServerConfig does not exist; run src/create_servers.py" }
 $config = Read-ServerConfig $ServerConfig
 foreach ($key in 'subnet', 'webServer.authPort') {
     if (-not $config.ContainsKey($key) -or -not $config[$key]) { Stop-WithError "$key is not set in $ServerConfig" }
 }
-$McDir = Get-McDir $config
+$AuthDir = Get-ConfigDir $config 'authServer.path'
+$StartAuthScript = Join-Path $AuthDir 'start-auth-server.ps1'
+$DraslConfig = Join-Path $AuthDir 'drasl\config.toml'
+$DraslExe = Join-Path $AuthDir 'drasl\drasl.exe'
+foreach ($required in $StartAuthScript, $DraslConfig) {
+    if (-not (Test-Path -LiteralPath $required)) {
+        Stop-WithError "$required does not exist; check authServer.path in $ServerConfig, or run src/create_servers.py"
+    }
+}
+Write-Step "Auth server: $AuthDir (authServer.path)"
+$McDir = Get-ConfigDir $config 'mcServer.path'
 $ServerProperties = Join-Path $McDir 'server.properties'
 $UserJvmArgs = Join-Path $McDir 'user_jvm_args.txt'
 $RunBat = Join-Path $McDir 'run.bat'
@@ -460,7 +475,8 @@ Stops what start-servers.ps1 started, in reverse order: the Minecraft server, th
    rcon.password, server-ip) are read from <mcServer.path>\server.properties. If RCON is off or does not
    answer, or the server does not exit in time, it is stopped forcefully, which loses changes
    since its last autosave.
-2. Runs stop-auth-server.ps1, which stops nginx, then Drasl.
+2. Runs stop-auth-server.ps1 in authServer.path (read from server-config.yaml), which stops nginx,
+   then Drasl.
 Nothing running is not an error.
 
 .EXAMPLE
@@ -474,10 +490,8 @@ $ErrorActionPreference = 'Stop'
 
 $ServerDir = $PSScriptRoot
 $ServerConfig = Join-Path $ServerDir 'server-config.yaml'
-# installation.authServer, written in by create_servers.py. The Minecraft server's folder is
-# mcServer.path in server-config.yaml: $McDir is set after reading it.
-$AuthDir = [System.IO.Path]::GetFullPath((Join-Path $ServerDir '@@AUTH_DIR@@'))
-$StopAuthScript = Join-Path $AuthDir 'stop-auth-server.ps1'
+# The servers' folders are mcServer.path and authServer.path in server-config.yaml: $McDir and
+# $AuthDir are set after reading it.
 $StopTimeoutSeconds = 60
 
 function Write-Step([string]$Message) { Write-Host "[stop-servers] $Message" }
@@ -670,7 +684,10 @@ function Stop-MinecraftServer {
 # --- settings -----------------------------------------------------------------------------------------
 
 if (-not (Test-Path -LiteralPath $ServerConfig)) { Stop-WithError "$ServerConfig does not exist; run src/create_servers.py" }
-$McDir = Get-McDir (Read-ServerConfig $ServerConfig)
+$config = Read-ServerConfig $ServerConfig
+$McDir = Get-ConfigDir $config 'mcServer.path'
+$AuthDir = Get-ConfigDir $config 'authServer.path'
+$StopAuthScript = Join-Path $AuthDir 'stop-auth-server.ps1'
 $ServerProperties = Join-Path $McDir 'server.properties'
 # Without it there is no RCON to stop the server cleanly, and mcServer.path is likely wrong.
 if (-not (Test-Path -LiteralPath $ServerProperties)) {
@@ -683,7 +700,9 @@ Stop-MinecraftServer
 
 # --- 2. auth server ---------------------------------------------------------------------------------
 
-if (-not (Test-Path -LiteralPath $StopAuthScript)) { Stop-WithError "$StopAuthScript does not exist; run src/create_web_server.py" }
+if (-not (Test-Path -LiteralPath $StopAuthScript)) {
+    Stop-WithError "$StopAuthScript does not exist; check authServer.path in $ServerConfig, or run src/create_web_server.py"
+}
 Write-Step 'Stopping the auth server: stop-auth-server.ps1'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StopAuthScript -ServerConfig $ServerConfig
 if ($LASTEXITCODE -ne 0) { Stop-WithError "stop-auth-server.ps1 failed (exit code $LASTEXITCODE)" }
