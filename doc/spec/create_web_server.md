@@ -158,7 +158,7 @@ Other rules:
 At run time, the generated start script writes:
 
 - `<authServer>/nginx/certs/server.key` and `server.crt`
-- `<authServer>/nginx/conf/nginx.conf`: the listen lines only
+- `<authServer>/nginx/conf/nginx.conf`: the listen and `server_name` lines only
 - `<authServer>/drasl/logs/drasl.out.log` and `drasl.err.log`
 - a temporary folder `%TEMP%\start-auth-server-<guid N>`, removed afterwards
 
@@ -222,7 +222,8 @@ nginx writes `logs/` itself.
       - `{auth_listen}`, `{web_listen}`
       - `{upstream}`
       - `{body_limit}` = `8m`, which matches Drasl's default `BodyLimit.SizeLimitKiB` of 8192
-      - `{server_name}` = `localhost`
+      - `{server_name}` = the listen host from step 2 (e.g. `192.168.1.3` or `[::1]`), so it
+        matches what the start script sets
       - `{cert}` = the path of `SERVER_CERT` relative to `NGINX_DIR/conf`
       - `{key}` = the path of `SERVER_KEY` relative to `NGINX_DIR/conf`
       - `{root}` = the path of `WWW_DIR` relative to `NGINX_DIR`
@@ -587,7 +588,10 @@ param([Parameter(Position = 0)][string]$ListenIp = '')
       `(?m)^(\s*listen\s+)\S+:<port>(\s+ssl\s*;)`. If it does not match, fail with
       `"No 'listen <ip>:<port> ssl;' line in <conf>; re-run create_web_server.py after changing webServer ports"`.
       Otherwise replace every match with `${1}<listenHost>:<port>${2}`.
-   3. Write the file back, UTF-8 without BOM.
+   3. The `server_name` pattern is `(?m)^(\s*server_name\s+)[^;]*;`. If it does not match, fail with
+      `"No 'server_name ...;' line in <conf>; re-run create_web_server.py"`. Otherwise replace every
+      match (both servers) with `${1}<listenHost>;`, so `server_name` is the listen IP.
+   4. Write the file back, UTF-8 without BOM.
 
    Then, always, log `nginx listens on <listenHost>:<AuthPort> (Drasl) and <listenHost>:<WebPort> (web content)`.
 6. **Drasl:**
@@ -778,6 +782,7 @@ and followed by exit 1):
 | ICA expired or < 1 day left | `The ICA certificate <IcaCert> expires on <NotAfter>` |
 | No PEM in server.crt | `<path> holds no PEM certificate` |
 | Listen line for a port missing | `No 'listen <ip>:<port> ssl;' line in <conf>; re-run create_web_server.py after changing webServer ports` |
+| `server_name` line missing | `No 'server_name ...;' line in <conf>; re-run create_web_server.py` |
 | Drasl exited | `Drasl exited (code <n>). Last lines of <err log>:` plus 15 lines |
 | Drasl not listening | `Drasl is not listening on <host>:<port> after 30s` |
 | nginx won't stop | `nginx did not stop within 15s` |
@@ -867,7 +872,7 @@ without regenerating the script, unless the drives differ.
    `proxy_pass http://127.0.0.1:25585;` (for `ListenAddress: 127.0.0.1:25585`) and
    `client_max_body_size 8m;`.
 3. Change the listen lines to `192.168.1.3` and re-run (same nginx version): the listen lines keep
-   `192.168.1.3`. The same holds after an nginx upgrade (simulate one with an `install_nginx` that
+   `192.168.1.3` and both `server_name` lines are `192.168.1.3`. The same holds after an nginx upgrade (simulate one with an `install_nginx` that
    overwrites `conf/nginx.conf` with a file that has only `listen 80;`).
 4. Run the script twice: the second run logs `nginx <v> is already in …` and downloads nothing.
 5. Both `.ps1` files start with the bytes `EF BB BF`, use CRLF, and contain no `@@…@@`. The start
@@ -888,7 +893,7 @@ without regenerating the script, unless the drives differ.
     - `server.crt` holds two PEM certificates. The first has CN `mc-server-builder auth server`,
       SAN `IP Address:<IP>` only, EKU serverAuth, and an expiry no later than the ICA's.
     - `openssl verify -partial_chain -CAfile <ica> server.crt` succeeds.
-    - Both listen lines show `<IP>`.
+    - Both listen lines show `<IP>`, and both `server_name` lines are `server_name  <IP>;`.
     - Both checks print `OK … TLS 1.3, expected certificate`, and the exit code is 0.
 11. `start-auth-server.ps1` without an IP right after that keeps the certificate (the same
     thumbprint), does not restart nginx (`nginx is already running`), and passes the checks.

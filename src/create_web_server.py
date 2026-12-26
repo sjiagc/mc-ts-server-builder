@@ -11,10 +11,12 @@ Steps:
          auth_server.config.
        - webServer.webPort (default 20095): serves <authServer>/www with directory listing on.
      Both use the server key and certificate at the predefined paths
-     <authServer>/nginx/certs/server.key and server.crt. The current listen IP is kept.
+     <authServer>/nginx/certs/server.key and server.crt. The current listen IP is kept, and is
+     also the server_name.
   4. Write <authServer>/start-auth-server.ps1, which takes an optional IP to listen on and:
        - with an IP: generates server.key and server.crt (full chain), signed by the ICA (with
-         openssl), into <authServer>/nginx/certs, and sets that IP in the listen lines of nginx.conf;
+         openssl), into <authServer>/nginx/certs, and sets that IP in the listen and server_name
+         lines of nginx.conf;
          without one: keeps the key, certificate and listen IP it has;
        - starts Drasl (<authServer>/drasl), and starts nginx (restarting it if given an IP);
        - checks that both ports answer over TLS 1.3 with that certificate.
@@ -85,7 +87,6 @@ DEFAULT_LISTEN_IP = "127.0.0.1"  # for a new nginx.conf; start-auth-server.ps1 s
 DEFAULT_AUTH_PORT = 20085        # webServer.authPort: reverse proxy to Drasl
 DEFAULT_WEB_PORT = 20095         # webServer.webPort: serves WWW_DIR
 DEFAULT_CERT_VALIDITY_YEARS = 5  # webServer.certValidityYears
-SERVER_NAME = "localhost"
 DRASL_BODY_LIMIT = "8m"  # matches Drasl's default BodyLimit.SizeLimitKiB (8192)
 
 NGINX_DOWNLOAD_PAGE = "https://nginx.org/en/download.html"
@@ -312,7 +313,7 @@ def write_nginx_conf(settings: dict, upstream: str, listen_host: str) -> None:
         web_listen=web_listen,
         upstream=upstream,
         body_limit=DRASL_BODY_LIMIT,
-        server_name=SERVER_NAME,
+        server_name=listen_host,  # start-auth-server.ps1 keeps it the same as the listen IP
         cert=nginx_path(SERVER_CERT, conf_dir),
         key=nginx_path(SERVER_KEY, conf_dir),
         root=nginx_path(WWW_DIR, NGINX_DIR),
@@ -376,8 +377,9 @@ src/config.yaml when create_web_server.py generated this script: re-run it after
 With -ListenIp (the IP changed, or the first start):
 1. Generates server.key and a server certificate signed by the ICA, for that IP, and saves them in
    nginx\certs (server.crt holds the chain: server cert, then ICA cert).
-2. Sets the IP nginx listens on for port @@AUTH_PORT@@ (Drasl) and port @@WEB_PORT@@ (web content).
-Without it, the key, certificate and listen IP are kept as they are.
+2. Sets the IP nginx listens on for port @@AUTH_PORT@@ (Drasl) and port @@WEB_PORT@@ (web content),
+   and sets it as both servers' server_name.
+Without it, the key, certificate, listen IP and server_name are kept as they are.
 3. Starts Drasl, unless it is already running.
 4. Starts nginx. With -ListenIp a running nginx is restarted, so it picks up the new certificate
    and IP; without it, a running nginx is left running.
@@ -686,6 +688,10 @@ if ($newIp) {
         }
         $conf = [regex]::Replace($conf, $pattern, "`${1}$($listenHost):$port`${2}")
     }
+    # server_name is the listen IP too.
+    $namePattern = '(?m)^(\s*server_name\s+)[^;]*;'
+    if ($conf -notmatch $namePattern) { Stop-WithError "No 'server_name ...;' line in $NginxConf; re-run create_web_server.py" }
+    $conf = [regex]::Replace($conf, $namePattern, "`${1}$listenHost;")
     [System.IO.File]::WriteAllText($NginxConf, $conf, (New-Object System.Text.UTF8Encoding $false))
 }
 Write-Step "nginx listens on $($listenHost):$AuthPort (Drasl) and $($listenHost):$WebPort (web content)"
