@@ -21,6 +21,8 @@ Get the mods listed under `minecraft.modpack.mods` in `src/config.yaml` and inst
     included.
 
   Each pack has a `mods/` folder, a `modpack.json` index and a Modrinth `.mrpack` file.
+- The mods' documentation goes into `<authServer>/www/doc/`: `mods.html`, with a section for each
+  mod, and a page for each mod built from source (5.7).
 
 The script runs as the last build step after `create_mc_server.py` and `create_web_server.py`.
 `create_servers.py` runs it. You can also run it alone.
@@ -56,11 +58,15 @@ Only these names are used:
 | `BUILD_DIR` | `<root>/build` |
 | `installation_dirs(config)` | Returns a dict of absolute paths for `client`, `server` and `authServer`, from `config["installation"]`. A missing or empty value uses its default: `client`, `server/mc` and `server/auth-server`. Each value goes through `~` expansion, then environment-variable expansion. A relative path is resolved against the repo root. Only `server` and `authServer` are used here. |
 
+It also uses `build_state.py` (see [common.md](common.md)) and `mod_docs.py`, which writes the
+documentation pages: `write_mod_docs(mods, www_dir)` and `DOC_FILES` (5.7).
+
 ### 3.2 Python
 
 - Standard library: `hashlib`, `json`, `os`, `re`, `shutil`, `stat`, `subprocess`, `sys`,
   `urllib.error`, `urllib.parse`, `urllib.request`, `zipfile` and `pathlib`.
 - Third party: PyYAML (`pyyaml>=6.0` in `src/requirements.txt`). Only `yaml.safe_load` is used.
+  `mod_docs.py` uses markdown-it-py (`markdown-it-py>=4.0`).
 - Python 3.15, conda env `mc`.
 
 ### 3.3 External tools
@@ -331,6 +337,34 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
   the mod order are not part of it.
 - If there are no admin mods, both packs have the same id.
 
+### 5.7 Mod documentation
+
+`mod_docs.write_mod_docs(mods, www_dir)` writes these on every run. `<doc>` is
+`<authServer>/www/doc`. It deletes `<doc>/mods` first; other files in `<doc>` are left alone. All
+pages are UTF-8 with LF newlines.
+
+**`<doc>/mods.html`** links back to `../intro.html` and has one section per mod, in `config.yaml`
+order, with `<h2 id="<id>">`, the title, a link, the version and where the mod is used:
+
+| Mod | Link |
+|---|---|
+| from Modrinth | `https://modrinth.com/mod/<slug>` |
+| from source, with `doc/user-manual.md` | `mods/<id>.html`, made from that file |
+| from source, else with `README.md` in the root | `mods/<id>.html`, made from that file |
+| from source, with neither | none; the section says so, and the script logs a warning |
+
+**`<doc>/mods/<id>.html`** links back to `../mods.html` and holds the Markdown file as HTML
+(CommonMark, tables and strikethrough):
+
+- HTML in the Markdown is escaped, so it shows as text and can't run scripts on the site.
+- Headings get the ids GitHub gives them, so the document's own `#` links work.
+- Images in the repository (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`) are copied to
+  `<doc>/mods/<id>/<path in the repository>`. Images on other sites stay linked.
+- Relative links to other files in the repository go to
+  `<repo>/blob/<commit>/<path>` (`tree` for a folder) if it is on github.com, and to the repository's
+  page on other http(s) hosts or when the path leaves the repository. With a repository that has
+  no http(s) URL they are left as they are.
+
 ## 6. Behaviour
 
 1. **Load and validate the configuration.** Run all the checks in 4.1.
@@ -528,7 +562,10 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
       `Admin modpack: ...` for the admin pack.
 
     Both packs are written even if they have no mods.
-11. Log `Done. Restart the Minecraft server if its mods changed.` and return 0.
+11. **Write the mod documentation** (5.7), from all mods in `config.yaml` order. For each source
+    mod without a document, log `WARNING: <id> has no doc/user-manual.md or README.md, so it gets no
+    page in www/doc/mods`. Then log `Mod docs: <doc>/mods.html`.
+12. Log `Done. Restart the Minecraft server if its mods changed.` and return 0.
 
 **Command runner.** The script runs every external command the same way:
 
@@ -699,5 +736,9 @@ Unless stated otherwise, the run stops at the first error.
     `sha256(json.dumps([neoforge] + sorted(sha512s)).encode()).hexdigest()[:12]`. It is
     unchanged across re-runs with the same jars. It changes when any jar or the NeoForge version
     changes.
-15. **Exit codes.** The exit code is 0 on success. On any `BuildError` it is 1, with a single
+15. **Mod documentation.** With the sample config, `www/doc/mods.html` has six sections. WorldEdit
+    and JourneyMap link to modrinth.com; ts_blocks and ts_floatingbase to pages made from their user
+    manuals; ts_common and advanced-xray to pages made from their READMEs. The contents links in
+    `mods/ts_blocks.html` jump to its headings, and the logo in `mods/advanced-xray.html` shows.
+16. **Exit codes.** The exit code is 0 on success. On any `BuildError` it is 1, with a single
     `ERROR:` line and no traceback.

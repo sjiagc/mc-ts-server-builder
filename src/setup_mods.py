@@ -40,6 +40,9 @@ Steps:
                              Prism Launcher and the Modrinth App can import; it downloads the
                              Modrinth mods from Modrinth and carries the mods built from source
                              in its overrides/mods folder
+  6. Write the mods' documentation into <authServer>/www/doc (see mod_docs.py): mods.html, with a
+     section for each mod, and mods/<id>.html for each mod built from source, made from its
+     doc/user-manual.md, or its README.md if it has none. Modrinth mods link to their Modrinth page.
 
 Restart the Minecraft server after changing its mods.
 
@@ -66,6 +69,7 @@ from pathlib import Path
 import yaml
 
 import build_state
+import mod_docs
 from installation import BUILD_DIR, CONFIG_PATH, ROOT_DIR, installation_dirs
 
 MODS_BUILD_DIR = BUILD_DIR / "mods"
@@ -486,6 +490,8 @@ def build_from_source(git: str, mod: dict, built: dict[str, str]) -> dict:
         "admin": bool(mod.get("admin")),
         "src": {"repo": mod["src"]["repo"], "ref": commit},
         "path": jar,
+        "clone": clone,
+        "commit": key["commit"],
     }
 
 
@@ -635,6 +641,10 @@ def main() -> int:
         # Players get the client mods without the admin ones; admins get all of them.
         build_modpack(config, [m for m in client_mods if not m["admin"]], jars, www_dir, neoforge)
         build_modpack(config, client_mods, jars, www_dir, neoforge, admin=True)
+
+        for mod_id in mod_docs.write_mod_docs(everything, www_dir):
+            log(f"WARNING: {mod_id} has no {' or '.join(mod_docs.DOC_FILES)}, so it gets no page in www/doc/mods")
+        log(f"Mod docs: {www_dir / 'doc' / 'mods.html'}")
     except BuildError as error:
         log(f"ERROR: {error}")
         return 1
