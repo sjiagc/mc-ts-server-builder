@@ -20,6 +20,7 @@ server/lastIp
 server/server-config.yaml
 server/start-servers.ps1
 server/stop-servers.ps1
+server/create-shortcuts.ps1
 server/*.lnk
 
 # Generated client launcher (create_mc_client.py; the .jar is covered by *.jar)

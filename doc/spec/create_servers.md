@@ -26,8 +26,9 @@ the auth server folder. With the default `installation.authServer` (`server/auth
    server (found through `mcServer.path`; the auth server through `authServer.path`) in the foreground.
 4. Generates `<servers>/stop-servers.ps1`, which stops the Minecraft server (over RCON, so it saves)
    and then the auth server.
-5. On Windows, writes the shortcuts `<servers>/start-servers.lnk` and `<servers>/stop-servers.lnk`,
-   which run those two scripts.
+5. Generates `<servers>/create-shortcuts.ps1`, which creates the Windows shortcuts
+   `start-servers.lnk` and `stop-servers.lnk` next to itself, to run those two scripts. It does not
+   run it.
 
 It does not start or stop anything itself.
 
@@ -106,7 +107,7 @@ ever read from `config.yaml` (CA paths must never be there).
 | `<servers>/start-servers.ps1` | step 3 | UTF-8 **with** BOM (`utf-8-sig`), CRLF (`newline="\r\n"`) |
 | `<servers>/stop-servers.ps1` | step 4 | UTF-8 with BOM, CRLF |
 | `<servers>/start-server.ps1` | step 3 | Deleted if it exists (the script's former name) |
-| `<servers>/start-servers.lnk`, `<servers>/stop-servers.lnk` | step 5 (Windows only) | Windows shortcuts (Shell Link files), written by `WScript.Shell` |
+| `<servers>/create-shortcuts.ps1` | step 5 | UTF-8 with BOM, CRLF |
 
 Console output: every line from this script is prefixed `[create_servers] ` and flushed
 immediately. The step scripts' stdout/stderr go straight to the console (not captured).
@@ -134,7 +135,7 @@ SERVER_CONFIG    = SERVER_DIR/server-config.yaml
 START_SCRIPT     = SERVER_DIR/start-servers.ps1
 OLD_START_SCRIPT = SERVER_DIR/start-server.ps1
 STOP_SCRIPT      = SERVER_DIR/stop-servers.ps1
-SHORTCUTS        = {"start-servers.lnk": START_SCRIPT, "stop-servers.lnk": STOP_SCRIPT}
+SHORTCUTS_SCRIPT = SERVER_DIR/create-shortcuts.ps1
 ```
 
 `main()` runs, inside one `try`, `configure(load_config())` first, then steps 1–4 in order; a
@@ -240,35 +241,18 @@ A missing step script makes Python exit with code 2, which is reported the same 
 **Step 4 — write `<servers>/stop-servers.ps1`.** Fill the stop template with `_fill` (same
 placeholders), write it as UTF-8 with BOM and CRLF, log `Wrote <STOP_SCRIPT>`.
 
-**Step 5 — write the shortcuts.** If `os.name != "nt"`, log `Not on Windows: skipping the
-shortcuts` and skip this step. Otherwise, for each `name, script` in `SHORTCUTS`, in that order:
-
-- Run `["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_COMMAND]` with
-  output captured, and with the environment variables `MC_LINK` (`SERVER_DIR/<name>`), `MC_SCRIPT`
-  (the script's absolute path) and `MC_DESCRIPTION` (`Run <script file name>`) added, so no path
-  is quoted into the command.
-- `SHORTCUT_COMMAND` creates (or overwrites) the shortcut with `WScript.Shell.CreateShortcut`:
-  - `TargetPath`: `$env:SystemRoot\System32\cmd.exe`
-  - `Arguments`: `/s /c ""<powershell>" -NoProfile -ExecutionPolicy Bypass -File "<script>" || pause"`,
-    where `<powershell>` is `$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`.
-    `/s` makes cmd strip only the outer quotes. `|| pause` keeps the window open when the script
-    exits non-zero, so its error can be read; on success the window closes.
-  - `WorkingDirectory`: the script's folder (`<servers>`)
-  - `IconLocation`: `<powershell>,0`
-  - `Description`: `MC_DESCRIPTION`
-- Fail with `Could not create <link>: <stderr, or stdout if empty, stripped>` if the exit code is
-  non-zero or the shortcut does not exist afterwards. Otherwise log `Wrote <link>`.
+**Step 5 — write `<servers>/create-shortcuts.ps1`.** Write `SHORTCUTS_SCRIPT_TEMPLATE` (§7.3) as
+it is (it has no placeholders) as UTF-8 with BOM and CRLF, and log `Wrote <SHORTCUTS_SCRIPT>`.
+The script is not run.
 
 **Step 6 — finish.** Log:
 
 ```text
 Done. Start everything with: powershell -ExecutionPolicy Bypass -File <absolute START_SCRIPT>
       Stop everything with:  powershell -ExecutionPolicy Bypass -File <absolute STOP_SCRIPT>
-      or the shortcuts 'start-servers.lnk' and 'stop-servers.lnk' in <SERVER_DIR>
+      Create their shortcuts with: powershell -ExecutionPolicy Bypass -File <absolute SHORTCUTS_SCRIPT>
       Build the client launcher with: <sys.executable> <absolute src/create_mc_client.py>
 ```
-
-The `or the shortcuts` line is logged only on Windows.
 
 ## 7. Generated files
 
@@ -582,13 +566,41 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
 `Stop-WithError "stop-auth-server.ps1 failed (exit code <code>)"`. Finally log
 `Stopped the Minecraft server and the auth server`. Exit code `0` on success.
 
+### 7.3 create-shortcuts.ps1
+
+Help synopsis: "Creates the Windows shortcuts start-servers.lnk and stop-servers.lnk next to this
+script." The help says how the shortcuts run the scripts (below), that existing shortcuts are
+overwritten, and that shortcuts hold absolute paths, so the script must be run again after the
+folder moves. Example: `powershell -ExecutionPolicy Bypass -File server\create-shortcuts.ps1`.
+
+`[CmdletBinding()] param()` (no parameters), `Set-StrictMode -Version Latest`,
+`$ErrorActionPreference = 'Stop'`, `$ServerDir = $PSScriptRoot`. Nothing is written in by
+`create_servers.py`: every path comes from `$PSScriptRoot` and `$env:SystemRoot` when it runs.
+
+For each `<name>` in `start-servers`, `stop-servers` (this order):
+
+1. `<script>` = `$ServerDir\<name>.ps1`. If it does not exist, print
+   `[create-shortcuts] ERROR: <script> does not exist; run src/create_servers.py` in red and
+   exit 1 (a shortcut already written for an earlier name is kept).
+2. Create (or overwrite) `$ServerDir\<name>.lnk` with `WScript.Shell.CreateShortcut`:
+   - `TargetPath`: `$env:SystemRoot\System32\cmd.exe`
+   - `Arguments`: `/s /c ""<powershell>" -NoProfile -ExecutionPolicy Bypass -File "<script>" || pause"`,
+     where `<powershell>` is `$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`.
+     `/s` makes cmd strip only the outer quotes. `|| pause` keeps the window open when the script
+     exits non-zero, so its error can be read; on success the window closes.
+   - `WorkingDirectory`: `$ServerDir`
+   - `IconLocation`: `<powershell>,0`
+   - `Description`: `Run <name>.ps1`
+3. Print `[create-shortcuts] Wrote <link>`.
+
 ## 8. Re-run behaviour
 
 - Safe to re-run. Each run re-runs all four step scripts (each is itself safe to re-run) and
-  regenerates both `.ps1` files from scratch, overwriting manual edits. The two shortcuts are
-  rewritten too.
-- The shortcuts hold absolute paths (to `powershell.exe` and to the scripts). After moving the
-  servers folder, re-run this script, or recreate them by hand, or run the `.ps1` files directly.
+  regenerates the three `.ps1` files from scratch, overwriting manual edits. Shortcuts are not
+  touched.
+- `create-shortcuts.ps1` can be run any number of times; each run overwrites both shortcuts. The
+  shortcuts hold absolute paths (to `powershell.exe` and to the scripts): after moving the
+  servers folder, run `create-shortcuts.ps1` there again. It needs no Python.
 - `server-config.yaml`: an existing `subnet` is kept (normalised to its network address); an
   existing non-empty `mcServer.path` is kept as it is (re-written single-quoted), so changing
   `installation.server` later does not move it: edit `mcServer.path` (or remove it, to get the new
@@ -683,7 +695,7 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
   `Set-Content`/`Out-File` would write ANSI or a BOM, which Java and Drasl do not expect).
 - The server folders are never written into a script: they are `mcServer.path` and
   `authServer.path`, read at run time, and a relative value is resolved from `$PSScriptRoot`.
-- `start-servers.ps1`, `stop-servers.ps1`, their shortcuts, `server-config.yaml` and `lastIp` always share one
+- `start-servers.ps1`, `stop-servers.ps1`, `create-shortcuts.ps1` and the shortcuts it makes, `server-config.yaml` and `lastIp` always share one
   folder, the parent of `installation.authServer`.
 - PowerShell pitfalls the templates avoid deliberately:
   - Arrays returned with the unary comma (`return ,@(...)`) so 0 or 1 results keep `.Count` under
@@ -722,10 +734,12 @@ otherwise every line matching `^\s*([^#!=\s][^=]*?)\s*=\s*(.*)$` sets `values[ke
    `function Read-ServerConfig` and `function Get-ConfigDir`, and both files start with the UTF-8
    BOM `EF BB BF` and use CRLF.
 8. A pre-existing `<servers>/start-server.ps1` is deleted.
-8a. On Windows, `<servers>/start-servers.lnk` and `stop-servers.lnk` exist after the run, each with
-    the target, arguments and start folder of step 5. Running a shortcut's command line with a
-    script that exits 0 closes without a prompt; with one that exits 1 it shows
-    `Press any key to continue . . .`. A second run overwrites both.
+8a. `<servers>/create-shortcuts.ps1` is written (UTF-8 with BOM, CRLF) and no shortcut is created.
+    Run from any folder, it writes `<servers>/start-servers.lnk` and `stop-servers.lnk` with the
+    target, arguments and start folder of §7.3, and a second run overwrites both. Running a
+    shortcut's command line with a script that exits 0 closes without a prompt; with one that
+    exits 1 it shows `Press any key to continue . . .`. With `start-servers.ps1` missing it prints
+    the error of §7.3 and exits 1.
 9. With `mcServer:` / `  path: D:\games\mc` (unquoted) in an existing `server-config.yaml`, a re-run
    writes `  path: 'D:\games\mc'  # ...`, logs `mcServer.path (D:\games\mc (kept))`, and ignores
    `installation.server`. A path containing `'` is written with `''`.
