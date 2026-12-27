@@ -1,16 +1,22 @@
 # Configuration for mc-server-builder.
-# Where a field's comment gives null a meaning (e.g. loader.version), that meaning applies.
+# Where a field's comment gives null a meaning (e.g. minecraft.loader.version), that meaning applies.
 
-installation:              # where things are installed; relative paths are relative to the repo root
-  client: client           # the Minecraft client
-  server: server/mc        # the Minecraft server (create_mc_server.py); the first mcServer.path in server-config.yaml
-  authServer: server/auth-server   # drasl/, nginx/, www/, start-auth-server.ps1, stop-auth-server.ps1;
-                                   # its parent folder gets start-servers.ps1, stop-servers.ps1, server-config.yaml
+installation:              # where things are installed; relative paths are relative to the repo root;
+                           # {minecraft.version} in a path is replaced by that setting's value
+  client: '..\test\{minecraft.version}\client'   # the Minecraft client
+  server: '..\test\{minecraft.version}\server'   # the Minecraft server (create_mc_server.py)
+  authServer: '..\test\auth-server'   # drasl/, nginx/, www/, start-auth-server.ps1, stop-auth-server.ps1
 
 minecraft:
   version: "26.3"          # must be a released server version
   eula: true               # true = you accept the Minecraft EULA: https://aka.ms/MinecraftEULA
                            # create_mc_server.py writes eula=true only when this is true
+
+  loader:
+    type: neoforge         # one of: vanilla, paper, fabric, forge, neoforge
+                           # create_mc_server.py supports only neoforge for now
+    version: null          # loader build/version; ignored for vanilla
+                           # null = latest stable loader build for minecraft.version above
 
   server:
     properties:            # written into <server>/server.properties
@@ -23,38 +29,17 @@ minecraft:
       rcon.password: "123456a"
       server-port: 20065   # the game port key is server-port, not server.port
 
-loader:
-  type: neoforge           # one of: vanilla, paper, fabric, forge, neoforge
-                           # create_mc_server.py supports only neoforge for now
-  version: null            # loader build/version; ignored for vanilla
-                           # null = latest stable loader build for minecraft.version above
-
-auth_server:               # Drasl auth server, built by create_auth_server.py
-  repository: https://github.com/unmojang/drasl
-  version: null            # release tag, e.g. "v4.0.2"; null = latest release tag (highest vX.Y.Z)
-  config:                  # top-level keys written into <authServer>/drasl/config.toml
-    Domain: localhost
-    BaseURL: http://localhost:25585
-    ListenAddress: 127.0.0.1:25585
-    DefaultAdmins:
-      - mcgm
-    # Drasl's own settings: relative to its folder, <authServer>/drasl, where it is started.
-    DataDirectory: "."
-    StateDirectory: ./state
-
-client:                    # the launcher (an HMCL fork): create_mc_client.py builds its .jar, .exe
+  client:                  # the launcher (an HMCL fork): create_mc_client.py builds its .jar, .exe
                            # and .sh into <client> and <authServer>/www/client
-  repository: https://github.com/sjiagc/mc-ts-client.git
-  branch: ts/release       # built at the branch's latest commit, as the release version of the
+    repository: https://github.com/sjiagc/mc-ts-client.git
+    branch: ts/release     # built at the branch's latest commit, as the release version of the
                            # latest release tag (vX.Y.Z) in its history, e.g. 3.17.3
 
-webServer:                 # nginx (create_web_server.py) and <authServer>/start-auth-server.ps1
-  authPort: 20085          # HTTPS reverse proxy to Drasl
-  webPort: 20095           # HTTPS web content from <authServer>/www
-  certValidityYears: 5     # validity of the generated server certificate (capped at the ICA's expiry)
-
-mods:                      # mods for setup_mods.py: from Modrinth (https://modrinth.com), the latest
-                           # release for minecraft.version and loader.type, or built from source. Each entry:
+  modpack:                 # the mods, and the client modpack setup_mods.py builds from them
+    name: TS-ModPack       # modpack name launchers show (" (admin)" is added for the admin one);
+                           # null = the server's motd
+    mods:                  # mods for setup_mods.py: from Modrinth (https://modrinth.com), the latest
+                           # release for minecraft.version and minecraft.loader.type, or built from source. Each entry:
                            #   id:     unique; src.deps refer to it
                            #   name:   Modrinth project slug (as in modrinth.com/mod/<slug>) or project id;
                            #           for a mod with src, just a display name (optional)
@@ -71,37 +56,55 @@ mods:                      # mods for setup_mods.py: from Modrinth (https://modr
                            #     branch: branch to build (default main)
                            #     deps:   ids of mods in this list that it is built against; they are built first
                            #   A mod with src may be neither client nor server: it is then only built and published.
-  - id: worldedit
-    name: worldedit        # server-side only: players use it on the server without installing it
-    server: true
-  - id: journeymap
-    name: journeymap       # client map; on the server too for its server-side settings
-    client: true
-    server: true
-  - id: ts_common
-    name: TS Common
-    client: true
-    server: true
-    src:
-      repo: https://github.com/sjiagc/mc-ts-common.git
-  - id: ts_floatingbase
-    name: TS Floating Base
-    client: true
-    server: true
-    src:
-      repo: https://github.com/sjiagc/mc-ts-floatingbase.git
-      deps: [ts_common]
-  - id: ts_blocks
-    name: TS Blocks
-    client: true
-    server: true
-    src:
-      repo: https://github.com/sjiagc/mc-ts-blocks.git
-      deps: [ts_common]
-  - id: advanced-xray
-    name: Advanced XRay
-    client: true
-    admin: true
-    src:
-      repo: https://github.com/sjiagc/mc-ts-xray.git
-      branch: ts/release
+      - id: worldedit
+        name: worldedit    # server-side only: players use it on the server without installing it
+        server: true
+      - id: journeymap
+        name: journeymap   # client map; on the server too for its server-side settings
+        client: true
+        server: true
+      - id: ts_common
+        name: TS Common
+        client: true
+        server: true
+        src:
+          repo: https://github.com/sjiagc/mc-ts-common.git
+      - id: ts_floatingbase
+        name: TS Floating Base
+        client: true
+        server: true
+        src:
+          repo: https://github.com/sjiagc/mc-ts-floatingbase.git
+          deps: [ts_common]
+      - id: ts_blocks
+        name: TS Blocks
+        client: true
+        server: true
+        src:
+          repo: https://github.com/sjiagc/mc-ts-blocks.git
+          deps: [ts_common]
+      - id: advanced-xray
+        name: Advanced XRay
+        client: true
+        admin: true
+        src:
+          repo: https://github.com/sjiagc/mc-ts-xray.git
+          branch: ts/release
+
+auth_server:               # Drasl auth server, built by create_auth_server.py
+  repository: https://github.com/unmojang/drasl
+  version: null            # release tag, e.g. "v4.0.2"; null = latest release tag (highest vX.Y.Z)
+  config:                  # top-level keys written into <authServer>/drasl/config.toml
+    Domain: localhost
+    BaseURL: http://localhost:25585
+    ListenAddress: 127.0.0.1:25585
+    DefaultAdmins:
+      - mcgm
+    # Drasl's own settings: relative to its folder, <authServer>/drasl, where it is started.
+    DataDirectory: "."
+    StateDirectory: ./state
+
+webServer:                 # nginx (create_web_server.py) and <authServer>/start-auth-server.ps1
+  authPort: 20085          # HTTPS reverse proxy to Drasl
+  webPort: 20095           # HTTPS web content from <authServer>/www
+  certValidityYears: 5     # validity of the generated server certificate (capped at the ICA's expiry)

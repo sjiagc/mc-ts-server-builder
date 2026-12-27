@@ -9,7 +9,7 @@ Builds the Minecraft client launcher, a fork of HMCL (Hello Minecraft! Launcher)
 
 The script:
 
-1. Clones `client.repository` at `client.branch` into `build/mc-ts-client`, or updates an existing clone to the branch's latest commit. An update discards local changes and old build output.
+1. Clones `minecraft.client.repository` at `minecraft.client.branch` into `build/mc-ts-client`, or updates an existing clone to the branch's latest commit. An update discards local changes and old build output.
 2. Takes the release version from the latest release tag (`vX.Y.Z`) in the branch's history. This is the upstream HMCL release the branch is based on, e.g. `3.17.3`.
 3. Builds the release `.jar`, `.exe` and `.sh` with Gradle, the way HMCL's own release builds are made: `gradlew makeExecutables` with `VERSION_TYPE=stable`, `VERSION_ROOT=X.Y` and `BUILD_NUMBER=Z`. Gradle needs a JDK, either from `JAVA_HOME` or the `java` on PATH.
 4. Copies `HMCL-X.Y.Z.jar`, `.exe` and `.sh` into both folders. Files an earlier run put there are replaced. Other files are left alone.
@@ -52,7 +52,7 @@ D:\develop\py-envs\mc\python.exe src/create_mc_client.py
 
 **Network services**
 
-- The git repository in `client.repository` (default `https://github.com/sjiagc/mc-ts-client.git`), for clone and fetch.
+- The git repository in `minecraft.client.repository` (default `https://github.com/sjiagc/mc-ts-client.git`), for clone and fetch.
 - The Gradle wrapper distribution and the Maven repositories that the launcher's build uses. Gradle downloads these.
 
 **Prerequisite**
@@ -72,9 +72,9 @@ for it.
 |-----|------|--------------------|---------|------------|
 | `installation.client` | string (path) | optional; default `client` | First install folder. | Handled by `installation_dirs` (an empty value means the default; `~` and `$VARS` are expanded; relative to the repo root). |
 | `installation.authServer` | string (path) | optional; default `server/auth-server` | `<authServer>/www/client` is the second install folder; its parent folder must hold `start-servers.ps1`. | Same as above. `<authServer>/www` must already be a directory. |
-| `client` | mapping | optional (null or missing is treated as `{}`), but its two keys are required | The launcher settings. | — |
-| `client.repository` | string (git URL) | **required** | The launcher's (HMCL fork's) repository. | Must be truthy, else `client.repository is not set in <CONFIG_PATH>`. |
-| `client.branch` | string | **required** | The branch to build, at its latest commit, e.g. `ts/release`. | Must be truthy, else `client.branch is not set in <CONFIG_PATH>`. `repository` is checked first. |
+| `minecraft.client` | mapping | optional (null or missing is treated as `{}`), but its two keys are required | The launcher settings. | — |
+| `minecraft.client.repository` | string (git URL) | **required** | The launcher's (HMCL fork's) repository. | Must be truthy, else `minecraft.client.repository is not set in <CONFIG_PATH>`. |
+| `minecraft.client.branch` | string | **required** | The branch to build, at its latest commit, e.g. `ts/release`. | Must be truthy, else `minecraft.client.branch is not set in <CONFIG_PATH>`. `repository` is checked first. |
 
 No other section of `config.yaml` is read. There is no version key: the version comes from the git tags (6.4).
 
@@ -98,7 +98,7 @@ No other section of `config.yaml` is read. There is no version key: the version 
 | Path | Created or modified | Content rules |
 |------|---------------------|---------------|
 | `build/` | Created if missing, on a fresh clone only. | — |
-| `build/mc-ts-client/` | Created by a partial clone (`--filter=blob:none`: full history, file contents fetched only as needed), or updated. | A local branch named `client.branch` at the fetched tip, with all tags. After an update, the clone is cleaned of all untracked and ignored files (`git clean -fdx`) before the build. |
+| `build/mc-ts-client/` | Created by a partial clone (`--filter=blob:none`: full history, file contents fetched only as needed), or updated. | A local branch named `minecraft.client.branch` at the fetched tip, with all tags. After an update, the clone is cleaned of all untracked and ignored files (`git clean -fdx`) before the build. |
 | `build/mc-ts-client/HMCL/build/libs/HMCL-<X.Y.Z>.jar`, `.exe`, `.sh` | Produced by Gradle. | The release artifacts. |
 | `<client>/` and `<authServer>/www/client/` | Created if missing (`parents=True`). | — |
 | `<dest>/HMCL-<X.Y.Z>.jar`, `.exe`, `.sh` | Copied with `shutil.copy2`, overwriting. | Exact copies. On non-Windows systems the `.sh` also gets `u+x`, `g+x` and `o+x` added. |
@@ -133,8 +133,8 @@ Other files in the install folders are never touched.
 
 1. **Load the config.**
    - Parse `CONFIG_PATH` with `yaml.safe_load(f) or {}`.
-   - Set `client = config.get("client") or {}`.
-   - For `repository`, then `branch`: if the value is falsy, raise `client.<key> is not set in <CONFIG_PATH>`.
+   - Set `client = (config.get("minecraft") or {}).get("client") or {}`.
+   - For `repository`, then `branch`: if the value is falsy, raise `minecraft.client.<key> is not set in <CONFIG_PATH>`.
    - Return `client` and `installation_dirs(config)`.
 2. **Check that create_servers.py has run.** Set `www = dirs["authServer"] / "www"` and `start_servers = servers_dir(dirs) / "start-servers.ps1"`. For `www`, then `start_servers`: if the path does not exist, raise `<path> does not exist: run create_servers.py first`. This check comes before any tool lookup or network access.
 3. **Find git** with `require_tool("git")`.
@@ -156,7 +156,7 @@ Other files in the install folders are never touched.
    The Java version is not checked.
 5. **Check out the source** with `checkout(git, repository, branch)`.
    - **If `build/mc-ts-client/.git` exists**, run these in `BUILD_DIR`:
-     1. `git remote set-url origin <repository>`, with what=`Setting the remote`. This follows a changed `client.repository`.
+     1. `git remote set-url origin <repository>`, with what=`Setting the remote`. This follows a changed `minecraft.client.repository`.
      2. `git rev-parse --is-shallow-repository`, with what=`Checking the clone`. Strip the output.
      3. `git fetch --tags --force [--unshallow] origin <branch>`, with what=`Fetching <branch>`. `--unshallow` is added only if step 2 printed exactly `true`, because the version step needs the full history. `--force` lets moved tags be updated.
      4. `git checkout --force -B <branch> FETCH_HEAD`, with what=`Checking out <branch>`. This creates or resets the local branch to the fetched tip and discards local changes.
@@ -196,7 +196,7 @@ If any step raises a `BuildError`, `main` logs `ERROR: <message>` and returns 1.
   install runs. Otherwise the run rebuilds from that commit and discards local edits in
   `build/mc-ts-client`. Delete the state file to force a rebuild.
 - A shallow clone (e.g. one made by hand) is converted to a full one, so `git describe` can see the tags.
-- If `client.repository` changed, the existing clone's remote is updated to the new URL.
+- If `minecraft.client.repository` changed, the existing clone's remote is updated to the new URL.
 - The install is manifest-driven. Files installed by an earlier run that are not part of the new version are deleted. Files with the same names are overwritten. Files the script did not install are never deleted, even if they look like launcher builds.
 - The manifest is rewritten on each successful install, even when nothing changed.
 - If `build/mc-ts-client` exists without `.git`, the run fails until the user deletes it.
@@ -207,8 +207,8 @@ All BuildErrors are logged as `[create_mc_client] ERROR: <message>`, and the exi
 
 | Condition | Behaviour / message |
 |-----------|---------------------|
-| `client.repository` missing or empty | `client.repository is not set in <CONFIG_PATH>` |
-| `client.branch` missing or empty | `client.branch is not set in <CONFIG_PATH>` |
+| `minecraft.client.repository` missing or empty | `minecraft.client.repository is not set in <CONFIG_PATH>` |
+| `minecraft.client.branch` missing or empty | `minecraft.client.branch is not set in <CONFIG_PATH>` |
 | `<authServer>/www` or `start-servers.ps1` (in `<authServer>`'s parent) missing | `<path> does not exist: run create_servers.py first` |
 | `git` not on PATH | `git was not found on PATH` |
 | No usable `JAVA_HOME` and no `java` on PATH | `No JDK found: set JAVA_HOME or put java on PATH (the release build uses Java 25)` |
@@ -247,6 +247,6 @@ All BuildErrors are logged as `[create_mc_client] ERROR: <message>`, and the exi
 3. `client/` and `server/auth-server/www/client/` each contain `HMCL-X.Y.Z.jar`, `HMCL-X.Y.Z.exe`, `HMCL-X.Y.Z.sh` and `.mc-server-builder-client.json`, whose content is `{"files": ["HMCL-X.Y.Z.jar", "HMCL-X.Y.Z.exe", "HMCL-X.Y.Z.sh"]}` with indent 2 and a trailing newline.
 4. After a new upstream release is merged into the branch, a re-run installs the new version and logs `Removed HMCL-<old>.<ext> from <dest>` for each old file. An unrelated file placed in `client/` stays.
 5. A shallow clone in `build/mc-ts-client` is fetched with `--unshallow`, and the version is still found.
-6. Removing `client.branch` from the config fails with `client.branch is not set in …`.
+6. Removing `minecraft.client.branch` from the config fails with `minecraft.client.branch is not set in …`.
 7. With `JAVA_HOME` unset and no `java` on PATH, the run fails with `No JDK found: …`.
 8. The built launcher shows itself as unofficial and does not offer to update to the official HMCL.

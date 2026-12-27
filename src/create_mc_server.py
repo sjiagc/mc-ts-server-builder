@@ -86,12 +86,12 @@ def load_config() -> dict:
         config = yaml.safe_load(f) or {}
 
     minecraft = config.get("minecraft") or {}
-    loader = config.get("loader") or {}
+    loader = minecraft.get("loader") or {}
     if not minecraft.get("version"):
         raise BuildError(f"minecraft.version is not set in {CONFIG_PATH}")
     if loader.get("type") != "neoforge":
         raise BuildError(
-            f"loader.type is {loader.get('type')!r}; create_mc_server.py supports only 'neoforge'"
+            f"minecraft.loader.type is {loader.get('type')!r}; create_mc_server.py supports only 'neoforge'"
         )
     return config
 
@@ -396,7 +396,7 @@ def main() -> int:
         config = load_config()
         configure(config)
         minecraft_version = str(config["minecraft"]["version"])
-        neoforge_version = resolve_neoforge_version(minecraft_version, config["loader"].get("version"))
+        neoforge_version = resolve_neoforge_version(minecraft_version, config["minecraft"]["loader"].get("version"))
         log(f"Minecraft {minecraft_version}, NeoForge {neoforge_version}")
 
         java = find_java(required_java_major(minecraft_version))

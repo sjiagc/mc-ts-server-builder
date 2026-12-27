@@ -35,7 +35,13 @@ The install folders are set under `installation` in `src/config.yaml`. This manu
 | `<servers>` | the folder that holds `<authServer>` | `server` | `start-servers.ps1`, `stop-servers.ps1`, their shortcuts `start-servers.lnk` and `stop-servers.lnk`, `server-config.yaml`, `lastIp` |
 | `<mc>` | `installation.server` | `server\mc` | the Minecraft server |
 
-Relative paths are relative to the repository. If you changed these settings, use your folders
+Relative paths are relative to the repository. `{minecraft.version}` in a path is replaced by the
+Minecraft version set in the same file, for example `..\test\{minecraft.version}\server`. With it,
+changing the version installs a new server in a new folder, with a new world: copy your world there
+yourself, and set `mcServer.path` in `server-config.yaml` to the new folder, because a build keeps
+the old value.
+
+If you changed these settings, use your folders
 wherever this manual shows `<authServer>`, `<servers>` or `<mc>`.
 
 ## 2. Requirements
@@ -141,7 +147,7 @@ In `src/config.yaml`, check at least:
   the RCON settings. Change `rcon.password` from its example value.
 - **`webServer`:** the ports, and the certificate validity in years.
 - **`auth_server.config.DefaultAdmins`:** the user names that are Drasl admins.
-- **`modpack`:** the modpack's `name` and its `mods`; see section 7.
+- **`minecraft.modpack`:** the modpack's `name` and its `mods`; see section 7.
 
 In `<servers>\server-config.yaml`, after the first build, check:
 - **`subnet`:** the network to find this machine's IP in.
@@ -187,8 +193,8 @@ D:\develop\py-envs\mc\python.exe src/create_servers.py
 
 | Changed | Run |
 |---|---|
-| `modpack` | `setup_mods.py` |
-| `client` | `create_mc_client.py` |
+| `minecraft.modpack` | `setup_mods.py` |
+| `minecraft.client` | `create_mc_client.py` |
 | anything else | `create_servers.py` |
 
 The start and stop scripts get their settings written in when `create_servers.py` generates
@@ -254,7 +260,7 @@ Registering on Drasl needs an invite.
 
 ## 7. Managing mods
 
-Mods are listed under `modpack.mods` in `src/config.yaml`. `modpack.name` is the modpack's name
+Mods are listed under `minecraft.modpack.mods` in `src/config.yaml`. `minecraft.modpack.name` is the modpack's name
 in the launcher (the admin pack adds " (admin)"); without it, the server's `motd` is used.
 
 ### 7.1 Each entry
@@ -271,31 +277,32 @@ in the launcher (the admin pack adds " (admin)"); without it, the server's `motd
 ### 7.2 Examples
 
 ```yaml
-modpack:
-  name: TS-ModPack
-  mods:
-    - id: journeymap            # from Modrinth: latest release for this Minecraft version
-      name: journeymap
-      client: true
-      server: true
-    - id: ts_common             # built from source, at the main branch
-      name: TS Common
-      client: true
-      server: true
-      src:
-        repo: https://github.com/sjiagc/mc-ts-common.git
-    - id: ts_blocks             # built after ts_common, against it
-      client: true
-      server: true
-      src:
-        repo: https://github.com/sjiagc/mc-ts-blocks.git
-        deps: [ts_common]
-    - id: advanced-xray         # admins only
-      client: true
-      admin: true
-      src:
-        repo: https://github.com/sjiagc/mc-ts-xray.git
-        branch: ts/release
+minecraft:
+  modpack:
+    name: TS-ModPack
+    mods:
+      - id: journeymap            # from Modrinth: latest release for this Minecraft version
+        name: journeymap
+        client: true
+        server: true
+      - id: ts_common             # built from source, at the main branch
+        name: TS Common
+        client: true
+        server: true
+        src:
+          repo: https://github.com/sjiagc/mc-ts-common.git
+      - id: ts_blocks             # built after ts_common, against it
+        client: true
+        server: true
+        src:
+          repo: https://github.com/sjiagc/mc-ts-blocks.git
+          deps: [ts_common]
+      - id: advanced-xray         # admins only
+        client: true
+        admin: true
+        src:
+          repo: https://github.com/sjiagc/mc-ts-xray.git
+          branch: ts/release
 ```
 
 ### 7.3 Applying changes
@@ -330,11 +337,11 @@ Then restart the Minecraft server, and tell players to update their modpack.
 
 | To update | Do |
 |---|---|
-| Minecraft or NeoForge | change `minecraft.version` (or `loader.version`) in `src/config.yaml`, run `create_servers.py` (the NeoForge installer is kept in `build`, so a version is downloaded only once) |
+| Minecraft or NeoForge | change `minecraft.version` (or `minecraft.loader.version`) in `src/config.yaml`, run `create_servers.py` (the NeoForge installer is kept in `build`, so a version is downloaded only once) |
 | Drasl | leave `auth_server.version: null` for the newest release (or set a tag), run `create_servers.py` |
 | nginx | run `create_servers.py` (it takes the newest stable version), then `start-auth-server.ps1 -ServerConfig <servers>\server-config.yaml <IP>` once, because an nginx update resets its listen IP |
 | Mods | run `setup_mods.py` (Modrinth mods move to their newest release; source mods are rebuilt when their branch or tag has a new commit) |
-| The launcher | run `create_mc_client.py` (rebuilds when `client.branch` has a new commit; otherwise it only reinstalls the files) |
+| The launcher | run `create_mc_client.py` (rebuilds when `minecraft.client.branch` has a new commit; otherwise it only reinstalls the files) |
 
 Stop the servers before updating the Minecraft server, Drasl or nginx.
 

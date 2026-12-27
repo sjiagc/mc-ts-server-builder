@@ -6,7 +6,7 @@ are the installation folders (section 3.1).
 
 ## 1. Purpose
 
-Get the mods listed under `modpack.mods` in `src/config.yaml` and install them:
+Get the mods listed under `minecraft.modpack.mods` in `src/config.yaml` and install them:
 
 - Each mod comes from one of two places:
   - **Modrinth**: the newest *release* version for `minecraft.version` on NeoForge.
@@ -99,17 +99,18 @@ The script loads the file with `yaml.safe_load`. An empty file counts as `{}`.
 | Key | Use | Rule and message |
 |---|---|---|
 | `minecraft.version` | Used in Modrinth `game_versions`, the modpack folder and file names, and the pack indexes. It goes through `str()`, so quote it in YAML. | It must be truthy. Otherwise: `minecraft.version is not set in <CONFIG_PATH>` |
-| `loader.type` | Only the value is checked. The script always sends `"neoforge"` to Modrinth. | It must equal `"neoforge"`. Otherwise: `loader.type must be 'neoforge'; setup_mods.py supports only NeoForge` |
-| `modpack.name` | The pack's display name and its `.mrpack` file name. If it is missing or falsy, `minecraft.server.properties.motd` is used (each missing level counts as empty), and if that is falsy too, `"Minecraft"`. | none |
+| `minecraft.loader.type` | Only the value is checked. The script always sends `"neoforge"` to Modrinth. | It must equal `"neoforge"`. Otherwise: `minecraft.loader.type must be 'neoforge'; setup_mods.py supports only NeoForge` |
+| `minecraft.modpack.name` | The pack's display name and its `.mrpack` file name. If it is missing or falsy, `minecraft.server.properties.motd` is used (each missing level counts as empty), and if that is falsy too, `"Minecraft"`. | none |
 | `installation.server` and `installation.authServer` | The two installation folders, through `installation_dirs` | none |
-| `modpack` | A mapping. A missing or null value counts as `{}`. | It must be a mapping. Otherwise: `modpack in <CONFIG_PATH> must be a mapping` |
-| `modpack.mods` | The list of mods. A missing or null value counts as `[]`. | It must be a list. Otherwise: `modpack.mods in <CONFIG_PATH> must be a list` |
-| `mods` (top level) | The old place of the list; not read. | It must be absent. Otherwise: `mods in <CONFIG_PATH> must move under modpack (modpack.mods)` |
+| `minecraft.modpack` | A mapping. A missing or null value counts as `{}`. | It must be a mapping. Otherwise: `minecraft.modpack in <CONFIG_PATH> must be a mapping` |
+| `minecraft.modpack.mods` | The list of mods. A missing or null value counts as `[]`. | It must be a list. Otherwise: `minecraft.modpack.mods in <CONFIG_PATH> must be a list` |
+| `mods` (top level) | The old place of the list; not read. | It must be absent. Otherwise: `mods in <CONFIG_PATH> must move under minecraft.modpack (minecraft.modpack.mods)` |
+| `modpack` (top level) | The old place of the section; not read. | It must be absent. Otherwise: `modpack in <CONFIG_PATH> must move under minecraft (minecraft.modpack)` |
 
-`loader.version` is **not** read. The NeoForge version comes from the installed server
+`minecraft.loader.version` is **not** read. The NeoForge version comes from the installed server
 (section 6, step 2).
 
-#### Schema of a `modpack.mods` entry
+#### Schema of a `minecraft.modpack.mods` entry
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -130,13 +131,13 @@ A `src` mod may be neither client nor server. It is then only built and publishe
 #### Validation
 
 The script checks the entries in list order and stops at the first error. In each message,
-`<where>` is `modpack.mods[<index>] (<id>)`.
+`<where>` is `minecraft.modpack.mods[<index>] (<id>)`.
 
 1. The entry is not a mapping, or its `id` is falsy:
-   `modpack.mods[<index>] in <CONFIG_PATH> needs an id`
+   `minecraft.modpack.mods[<index>] in <CONFIG_PATH> needs an id`
 2. `str(id)` does not fully match `[A-Za-z0-9][A-Za-z0-9._-]*`:
    `<where>: the id may contain only letters, digits, '.', '_' and '-'`
-3. The id is already in use: `The id <id> is used twice in modpack.mods`
+3. The id is already in use: `The id <id> is used twice in minecraft.modpack.mods`
 4. For each of `client`, `server` and `admin` in that order: the value is present and not a
    bool. An explicit `null` counts as not a bool. Message: `<where>: <field> must be true or false`
 5. `admin` is truthy and `client` is not:
@@ -251,7 +252,7 @@ The script writes two packs. Each pack is deleted and rebuilt on every run.
 In this table:
 
 - `<mc>` is `str(minecraft.version)`.
-- `<P>` is the pack name: `str(modpack.name)`; if that is falsy, `str(motd)`; if that is falsy too, `"Minecraft"`.
+- `<P>` is the pack name: `str(minecraft.modpack.name)`; if that is falsy, `str(motd)`; if that is falsy too, `"Minecraft"`.
 - `<F>` is `<P>` with each run of characters outside `[A-Za-z0-9._-]` replaced by one `-`, then
   `-` stripped from both ends. If the result is empty, it is `modpack`. `<F>` never contains
   `(admin)`. Example: `TS-ModPack` gives `TS-ModPack-26.3.mrpack` and
@@ -348,7 +349,7 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
    This check runs after step 2.
 4. **Resolve the Modrinth mods.** Log
    `Minecraft <mc>, NeoForge <neoforge>: <N> mods in config.yaml`, where N is the number of
-   entries in `modpack.mods`. Then, for each entry with `src` None, in config order:
+   entries in `minecraft.modpack.mods`. Then, for each entry with `src` None, in config order:
    1. Fetch the project. On HTTP 404, fail with:
       `<name> is not a Modrinth project (check modrinth.com/mod/<name>)`
       Re-raise any other HTTP error.
@@ -496,7 +497,7 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
    6. Add each built jar to the file-name map. If the name is already in the map (from Modrinth
       or from an earlier build), fail with:
       `<id> builds <file>, a file name another mod already has`
-8. **Order.** Combine the Modrinth and built entries and sort them by their index in `modpack.mods`
+8. **Order.** Combine the Modrinth and built entries and sort them by their index in `minecraft.modpack.mods`
    (`config.yaml` order).
 9. **Install the server mods.** These are the entries with `server` true.
    - Create `<server>/mods`. Read the old manifest's `files` list (`[]` if the manifest or the
@@ -546,7 +547,7 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
   checkout commands. Published artifacts in `build/mvn-repo` are overwritten by the builds and
   never deleted.
 - **Server mods:** the manifest lets the script remove its own jars when they are dropped from
-  `modpack.mods`, have `server` set to false, or are replaced by a jar with a new file name. Jars that
+  `minecraft.modpack.mods`, have `server` set to false, or are replaced by a jar with a new file name. Jars that
   are unchanged are not copied again. Other jars are left alone.
 - **Modpacks:** both pack folders are deleted and rebuilt on every run. The version id stays the
   same as long as the contents stay the same. Pack folders for other Minecraft versions are
@@ -563,21 +564,22 @@ Unless stated otherwise, the run stops at the first error.
 | Condition | Behaviour / message |
 |---|---|
 | `minecraft.version` falsy | `minecraft.version is not set in <CONFIG_PATH>` |
-| `loader.type` is not `neoforge` | `loader.type must be 'neoforge'; setup_mods.py supports only NeoForge` |
-| Top-level `mods` present | `mods in <CONFIG_PATH> must move under modpack (modpack.mods)` |
-| `modpack` not a mapping | `modpack in <CONFIG_PATH> must be a mapping` |
-| `modpack.mods` not a list | `modpack.mods in <CONFIG_PATH> must be a list` |
-| Entry is not a mapping, or has no id | `modpack.mods[<i>] in <CONFIG_PATH> needs an id` |
-| Invalid id characters | `modpack.mods[<i>] (<id>): the id may contain only letters, digits, '.', '_' and '-'` |
-| Duplicate id | `The id <id> is used twice in modpack.mods` |
-| `client`, `server` or `admin` not a bool | `modpack.mods[<i>] (<id>): <field> must be true or false` |
-| `admin` without `client` | `modpack.mods[<i>] (<id>): admin: true is for client mods; set client: true too` |
-| Modrinth mod without a name | `modpack.mods[<i>] (<id>) needs a name (a Modrinth project slug or id), or a src section` |
+| `minecraft.loader.type` is not `neoforge` | `minecraft.loader.type must be 'neoforge'; setup_mods.py supports only NeoForge` |
+| Top-level `mods` present | `mods in <CONFIG_PATH> must move under minecraft.modpack (minecraft.modpack.mods)` |
+| Top-level `modpack` present | `modpack in <CONFIG_PATH> must move under minecraft (minecraft.modpack)` |
+| `minecraft.modpack` not a mapping | `minecraft.modpack in <CONFIG_PATH> must be a mapping` |
+| `minecraft.modpack.mods` not a list | `minecraft.modpack.mods in <CONFIG_PATH> must be a list` |
+| Entry is not a mapping, or has no id | `minecraft.modpack.mods[<i>] in <CONFIG_PATH> needs an id` |
+| Invalid id characters | `minecraft.modpack.mods[<i>] (<id>): the id may contain only letters, digits, '.', '_' and '-'` |
+| Duplicate id | `The id <id> is used twice in minecraft.modpack.mods` |
+| `client`, `server` or `admin` not a bool | `minecraft.modpack.mods[<i>] (<id>): <field> must be true or false` |
+| `admin` without `client` | `minecraft.modpack.mods[<i>] (<id>): admin: true is for client mods; set client: true too` |
+| Modrinth mod without a name | `minecraft.modpack.mods[<i>] (<id>) needs a name (a Modrinth project slug or id), or a src section` |
 | Same Modrinth name twice | `The Modrinth project <name> is listed twice in mods` |
-| Modrinth mod with neither side | `modpack.mods[<i>] (<id>) is neither client nor server: set one to true` |
-| `src` not a mapping, or no repo | `modpack.mods[<i>] (<id>): src needs a repo (a git repository)` |
-| Both tag and branch | `modpack.mods[<i>] (<id>): src has both a tag and a branch; give one` |
-| Bad `src.deps` | `modpack.mods[<i>] (<id>): src.deps must be a list of mod ids` |
+| Modrinth mod with neither side | `minecraft.modpack.mods[<i>] (<id>) is neither client nor server: set one to true` |
+| `src` not a mapping, or no repo | `minecraft.modpack.mods[<i>] (<id>): src needs a repo (a git repository)` |
+| Both tag and branch | `minecraft.modpack.mods[<i>] (<id>): src has both a tag and a branch; give one` |
+| Bad `src.deps` | `minecraft.modpack.mods[<i>] (<id>): src.deps must be a list of mod ids` |
 | Dep is not an id | `<id> depends on <dep>, which is not an id in mods` |
 | Dep on itself | `<id> depends on itself` |
 | Server not installed (no `run.bat`, or no NeoForge library folder) | `The Minecraft server is not installed in <server>: run create_servers.py first` |
@@ -601,10 +603,10 @@ Unless stated otherwise, the run stops at the first error.
 
 ## 9. Constraints and invariants
 
-- Only NeoForge is supported. `loader.type` must be `neoforge`, Modrinth queries always use
+- Only NeoForge is supported. `minecraft.loader.type` must be `neoforge`, Modrinth queries always use
   `neoforge`, and built jars must contain `META-INF/neoforge.mods.toml`.
 - The NeoForge version in the packs is the version **installed** in `<server>`, never
-  `loader.version` from the config.
+  `minecraft.loader.version` from the config.
 - Versions are never hardcoded. The Minecraft version comes from `config.yaml`, the NeoForge
   version from the installed server, and the mod versions from Modrinth or git.
 - Only release versions are taken from Modrinth. Beta and alpha versions are never used.
@@ -627,7 +629,7 @@ Unless stated otherwise, the run stops at the first error.
 
 ## 10. Acceptance checks
 
-1. **Empty `modpack.mods`.** With an installed server and `www`:
+1. **Empty `minecraft.modpack.mods`.** With an installed server and `www`:
    - The run succeeds and needs neither git nor Java.
    - `build/mvn-repo` exists.
    - The manifest is `{"files": []}`.
@@ -648,7 +650,7 @@ Unless stated otherwise, the run stops at the first error.
    - `client: null` fails with `client must be true or false`.
 5. **Modrinth version choice.** Given releases, betas and alphas, the chosen version is the
    release with the latest `date_published`, and its primary file is used.
-6. **Dependency check.** A client Modrinth mod that requires a project missing from `modpack.mods` fails
+6. **Dependency check.** A client Modrinth mod that requires a project missing from `minecraft.modpack.mods` fails
    with a message that names the dependency by its slug. A required dependency that is only
    `server: true` fails with `... (client) requires <dep>, which is not client: true`.
 7. **Download reuse.**

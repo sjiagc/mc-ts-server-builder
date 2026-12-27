@@ -1,17 +1,17 @@
-"""Get the mods listed in modpack.mods in src/config.yaml and install them for the server and the client modpack.
+"""Get the mods listed in minecraft.modpack.mods in src/config.yaml and install them for the server and the client modpack.
 
-Each entry in modpack.mods has an id (unique; deps refer to it) and comes from one of two places:
+Each entry in minecraft.modpack.mods has an id (unique; deps refer to it) and comes from one of two places:
   - Modrinth (https://modrinth.com), when it has no src: name is the Modrinth project, and the
-    latest release (not beta or alpha) for minecraft.version and loader.type is used.
+    latest release (not beta or alpha) for minecraft.version and minecraft.loader.type is used.
   - Its source, when it has src: repo (a git repository), tag or branch (default branch main),
-    and deps (ids of other mods in modpack.mods that it is built against). It is built with Gradle.
+    and deps (ids of other mods in minecraft.modpack.mods that it is built against). It is built with Gradle.
 
 Steps:
   1. Check that the Minecraft server is installed in installation.server (default server/mc)
      and that <authServer>/www exists (installation.authServer, default server/auth-server);
      stop with an error if not. Run create_servers.py first (it also runs this script).
   2. Resolve each Modrinth mod's version and download its jar into build/mods (SHA-512 checked;
-     jars already there are reused). A required dependency that is not in modpack.mods is an error.
+     jars already there are reused). A required dependency that is not in minecraft.modpack.mods is an error.
   3. Build the mods with src, each after its deps (a dependency cycle is an error):
        a. Clone src.repo at the tag or branch into build/mods-src/<id> (or update an existing
           clone, discarding local changes and old build output).
@@ -27,7 +27,7 @@ Steps:
      build_state.py). Delete that file to force a rebuild. A mod with src may be neither client
      nor server: then it is only built and published, for other mods to build against.
   4. Mods with server: true are copied into <server>/mods. Jars this script copied there before
-     that are no longer wanted (removed from modpack.mods, or replaced by a newer version) are deleted;
+     that are no longer wanted (removed from minecraft.modpack.mods, or replaced by a newer version) are deleted;
      other jars in <server>/mods are left alone. The list is kept in
      <server>/mods/.mc-server-builder-mods.json.
   5. Mods with client: true make up the modpack in <authServer>/www/modpack/<minecraft.version>/,
@@ -134,24 +134,28 @@ def _sha512(path: Path) -> str:
 def load_config() -> dict:
     with open(CONFIG_PATH, encoding="utf-8") as f:
         config = yaml.safe_load(f) or {}
-    if not (config.get("minecraft") or {}).get("version"):
+    minecraft = config.get("minecraft") or {}
+    if not minecraft.get("version"):
         raise BuildError(f"minecraft.version is not set in {CONFIG_PATH}")
-    if (config.get("loader") or {}).get("type") != "neoforge":
-        raise BuildError("loader.type must be 'neoforge'; setup_mods.py supports only NeoForge")
+    if (minecraft.get("loader") or {}).get("type") != "neoforge":
+        raise BuildError("minecraft.loader.type must be 'neoforge'; setup_mods.py supports only NeoForge")
 
+    # The earlier layouts: ignoring them would build empty modpacks and remove the installed mods.
     if "mods" in config:
-        raise BuildError(f"mods in {CONFIG_PATH} must move under modpack (modpack.mods)")
-    modpack = config.get("modpack") or {}
+        raise BuildError(f"mods in {CONFIG_PATH} must move under minecraft.modpack (minecraft.modpack.mods)")
+    if "modpack" in config:
+        raise BuildError(f"modpack in {CONFIG_PATH} must move under minecraft (minecraft.modpack)")
+    modpack = minecraft.get("modpack") or {}
     if not isinstance(modpack, dict):
-        raise BuildError(f"modpack in {CONFIG_PATH} must be a mapping")
+        raise BuildError(f"minecraft.modpack in {CONFIG_PATH} must be a mapping")
     if not isinstance(modpack.get("mods") or [], list):
-        raise BuildError(f"modpack.mods in {CONFIG_PATH} must be a list")
+        raise BuildError(f"minecraft.modpack.mods in {CONFIG_PATH} must be a list")
     validate_mods(config_mods(config))
     return config
 
 
 def config_mods(config: dict) -> list:
-    return (config.get("modpack") or {}).get("mods") or []
+    return ((config.get("minecraft") or {}).get("modpack") or {}).get("mods") or []
 
 
 def validate_mods(mods: list) -> None:
@@ -159,13 +163,13 @@ def validate_mods(mods: list) -> None:
     names: set[str] = set()
     for index, mod in enumerate(mods):
         if not isinstance(mod, dict) or not mod.get("id"):
-            raise BuildError(f"modpack.mods[{index}] in {CONFIG_PATH} needs an id")
+            raise BuildError(f"minecraft.modpack.mods[{index}] in {CONFIG_PATH} needs an id")
         mod_id = str(mod["id"])
-        where = f"modpack.mods[{index}] ({mod_id})"
+        where = f"minecraft.modpack.mods[{index}] ({mod_id})"
         if not ID_PATTERN.fullmatch(mod_id):
             raise BuildError(f"{where}: the id may contain only letters, digits, '.', '_' and '-'")
         if mod_id in ids:
-            raise BuildError(f"The id {mod_id} is used twice in modpack.mods")
+            raise BuildError(f"The id {mod_id} is used twice in minecraft.modpack.mods")
         ids.add(mod_id)
         for field in ("client", "server", "admin"):
             if not isinstance(mod.get(field, False), bool):
@@ -178,7 +182,7 @@ def validate_mods(mods: list) -> None:
             if not mod.get("name"):
                 raise BuildError(f"{where} needs a name (a Modrinth project slug or id), or a src section")
             if mod["name"] in names:
-                raise BuildError(f"The Modrinth project {mod['name']} is listed twice in modpack.mods")
+                raise BuildError(f"The Modrinth project {mod['name']} is listed twice in minecraft.modpack.mods")
             names.add(mod["name"])
             if not mod.get("client") and not mod.get("server"):
                 raise BuildError(f"{where} is neither client nor server: set one to true")
@@ -194,7 +198,7 @@ def validate_mods(mods: list) -> None:
     for mod in mods:
         for dep in (mod.get("src") or {}).get("deps") or []:
             if dep not in ids:
-                raise BuildError(f"{mod['id']} depends on {dep}, which is not an id in modpack.mods")
+                raise BuildError(f"{mod['id']} depends on {dep}, which is not an id in minecraft.modpack.mods")
             if dep == mod["id"]:
                 raise BuildError(f"{mod['id']} depends on itself")
 
@@ -261,7 +265,7 @@ def resolve(mod: dict, minecraft_version: str, loader: str) -> dict:
 
 
 def check_dependencies(resolved: list[dict]) -> None:
-    """Every required dependency must be in modpack.mods, on every side its dependents are on."""
+    """Every required dependency must be in minecraft.modpack.mods, on every side its dependents are on."""
     by_id = {mod["project_id"]: mod for mod in resolved}
     missing: dict[str, set[str]] = {}
     problems = []
@@ -279,9 +283,9 @@ def check_dependencies(resolved: list[dict]) -> None:
         slugs = {p["id"]: p["slug"] for p in projects}
         for dependency, dependents in sorted(missing.items()):
             problems.append(f"{', '.join(sorted(dependents))} requires {slugs.get(dependency, dependency)}, "
-                            "which is not in modpack.mods")
+                            "which is not in minecraft.modpack.mods")
     if problems:
-        raise BuildError("Missing required dependencies; add them to modpack.mods in config.yaml:\n  "
+        raise BuildError("Missing required dependencies; add them to minecraft.modpack.mods in config.yaml:\n  "
                          + "\n  ".join(problems))
 
 
@@ -504,7 +508,7 @@ def install_server_mods(mods: list[dict], jars: dict[str, Path], server_dir: Pat
 
 
 def _pack_name(config: dict) -> str:
-    name = (config.get("modpack") or {}).get("name")
+    name = ((config.get("minecraft") or {}).get("modpack") or {}).get("name")
     if name:
         return str(name)
     motd = (((config.get("minecraft") or {}).get("server") or {}).get("properties") or {}).get("motd")
@@ -589,7 +593,7 @@ def main() -> int:
 
         minecraft_version = str(config["minecraft"]["version"])
         mods = config_mods(config)
-        log(f"Minecraft {minecraft_version}, NeoForge {neoforge}: {len(mods)} mods in modpack.mods")
+        log(f"Minecraft {minecraft_version}, NeoForge {neoforge}: {len(mods)} mods in minecraft.modpack.mods")
         resolved = [resolve(mod, minecraft_version, "neoforge") for mod in mods if mod.get("src") is None]
         for mod in resolved:
             sides = " and ".join(side for side in ("client", "server") if mod[side])

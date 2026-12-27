@@ -93,14 +93,14 @@ The file is read as UTF-8 with `yaml.safe_load`. An empty file is treated as `{}
 | `minecraft.version` | string | required | Minecraft version, e.g. `"26.3"`. Converted with `str()`. | Must be truthy, or the script fails with the error in §8. It must match an `id` in Mojang's manifest exactly, and that entry's `type` must be `release`. Quote it in YAML: an unquoted `1.20` becomes the float `1.2`. |
 | `minecraft.eula` | boolean | optional; default not accepted | `true` means the user accepts the Minecraft EULA. | Only the YAML boolean `true` counts (identity check `is True`). The string `"true"`, `yes` given as a string, `1` and similar values do not count. |
 | `minecraft.server.properties` | mapping key → scalar | optional | Values to write into `server.properties`. | Keys are converted with `str()`. Values are formatted as in §6 step 6. Keys are not checked against the Minecraft version. |
-| `loader.type` | string | required | Mod loader. | Must equal `neoforge` exactly, or the script fails. |
-| `loader.version` | string or null | optional; default null | NeoForge version, e.g. `"26.3.0.12"`. Null or empty means the latest stable build. | If set, it must be in the NeoForge versions list (exact string match, so it must be a string). |
+| `minecraft.loader.type` | string | required | Mod loader. | Must equal `neoforge` exactly, or the script fails. |
+| `minecraft.loader.version` | string or null | optional; default null | NeoForge version, e.g. `"26.3.0.12"`. Null or empty means the latest stable build. | If set, it must be in the NeoForge versions list (exact string match, so it must be a string). |
 
-The script ignores all other keys (`auth_server`, `client`, `webServer`, `modpack`, `installation.client`,
+The script ignores all other keys (`auth_server`, `webServer`, `minecraft.client`, `minecraft.modpack`, `installation.client`,
 `installation.authServer`).
 
-The current repo values are `minecraft.version: "26.3"`, `eula: true`, `loader.type: neoforge`,
-`loader.version: null`, and these properties: `level-name: green-hill`, `max-players: 20`,
+The current repo values are `minecraft.version: "26.3"`, `eula: true`, `minecraft.loader.type: neoforge`,
+`minecraft.loader.version: null`, and these properties: `level-name: green-hill`, `max-players: 20`,
 `motd: Green Hill`, `online-mode: true`, `enable-rcon: true`, `rcon.port: 20075`,
 `rcon.password` (the configured value) and `server-port: 20065`.
 
@@ -184,13 +184,13 @@ The script never writes outside `<server>`. It does not change `config.yaml`, `u
 **Steps, in order**
 
 1. **Load config.** The script reads `CONFIG_PATH` as described in §4.1, with
-   `minecraft = config.get("minecraft") or {}` and `loader = config.get("loader") or {}`. It fails if
-   `minecraft.version` is falsy, then fails if `loader.type != "neoforge"`, in that order.
+   `minecraft = config.get("minecraft") or {}` and `loader = minecraft.get("loader") or {}`. It fails if
+   `minecraft.version` is falsy, then fails if `minecraft.loader.type != "neoforge"`, in that order.
    It then sets `SERVER_DIR = installation_dirs(config)["server"]` and
    `AUTHLIB_INJECTOR_JAR = SERVER_DIR / "authlib-injector.jar"`, and stores
    `minecraft_version = str(config["minecraft"]["version"])`.
 
-2. **Resolve the NeoForge version.** `configured = config["loader"].get("version")`.
+2. **Resolve the NeoForge version.** `configured = config["minecraft"]["loader"].get("version")`.
    - The script always fetches `NEOFORGE_VERSIONS_API` first and reads its `versions` key, a list of strings.
    - If `configured` is truthy, it must be an element of that list, or the script fails. It is then
      used as is.
@@ -328,7 +328,7 @@ Later steps do not run.
 
 | Item | Second run |
 |---|---|
-| NeoForge version lookup, Mojang Java check, `java -version` | Always repeated (network access needed). With `loader.version: null`, a newer stable NeoForge build may be picked, which causes a fresh install next to the old one. |
+| NeoForge version lookup, Mojang Java check, `java -version` | Always repeated (network access needed). With `minecraft.loader.version: null`, a newer stable NeoForge build may be picked, which causes a fresh install next to the old one. |
 | Installer download | Only when NeoForge `<nf>` is not installed yet. Skipped if `build/neoforge-<nf>-installer.jar` matches its published SHA-256; a missing or corrupt one is downloaded again. |
 | NeoForge install | Skipped if the args file for `<nf>` exists. |
 | First run (eula.txt) | Skipped if `eula.txt` exists. |
@@ -345,8 +345,8 @@ All `BuildError` messages are printed as `[create_mc_server] ERROR: <message>`, 
 | Condition | Behaviour / message |
 |---|---|
 | `minecraft.version` missing or empty | `minecraft.version is not set in <CONFIG_PATH>` |
-| `loader.type` is not `neoforge` (including missing) | `loader.type is <repr(type)>; create_mc_server.py supports only 'neoforge'` (e.g. `loader.type is 'fabric'; ...`, `loader.type is None; ...`) |
-| Configured `loader.version` not in the NeoForge versions list | `NeoForge version <v> does not exist on https://maven.neoforged.net/releases/net/neoforged/neoforge` |
+| `minecraft.loader.type` is not `neoforge` (including missing) | `minecraft.loader.type is <repr(type)>; create_mc_server.py supports only 'neoforge'` (e.g. `minecraft.loader.type is 'fabric'; ...`, `minecraft.loader.type is None; ...`) |
+| Configured `minecraft.loader.version` not in the NeoForge versions list | `NeoForge version <v> does not exist on https://maven.neoforged.net/releases/net/neoforged/neoforge` |
 | No stable NeoForge build for the Minecraft version | `No stable NeoForge build found for Minecraft <mc>` |
 | Minecraft version not in Mojang's manifest | `Minecraft <mc> is not in Mojang's version manifest` |
 | Minecraft version is not a release | `Minecraft <mc> is a <type>, not a release` (e.g. `snapshot`) |
@@ -384,11 +384,11 @@ All `BuildError` messages are printed as `[create_mc_server] ERROR: <message>`, 
 
 ## 10. Acceptance checks
 
-1. With `loader.version: null` and `minecraft.version: "26.3"`, the chosen NeoForge version is the numerically highest
+1. With `minecraft.loader.version: null` and `minecraft.version: "26.3"`, the chosen NeoForge version is the numerically highest
    entry of the versions API that starts with `26.3.0.` and contains only digits and dots. With
    `minecraft.version: "26.1.2"`, the prefix is `26.1.2.`.
-2. A configured `loader.version` that is not in the list fails with exit code 1 and the "does not exist" message.
-   `loader.type: fabric` fails before any network call.
+2. A configured `minecraft.loader.version` that is not in the list fails with exit code 1 and the "does not exist" message.
+   `minecraft.loader.type: fabric` fails before any network call.
 3. If `java` is older than Mojang's `javaVersion.majorVersion`, the script exits with code 1 before anything is
    downloaded into `<server>`. `java -version` outputs `version "1.8.0_392"` and `version "21.0.2"` parse as 8 and 21.
 4. After a clean run with `eula: true`:

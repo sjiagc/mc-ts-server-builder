@@ -31,6 +31,7 @@ This module holds the repository layout. Every script imports its paths from her
 | `CONFIG_PATH` | `SRC_DIR / "config.yaml"` |
 | `BUILD_DIR` | `ROOT_DIR / "build"` |
 | `DEFAULTS` | `{"client": "client", "server": "server/mc", "authServer": "server/auth-server"}` |
+| `VERSION_PLACEHOLDER` | `"{minecraft.version}"` |
 
 ### 2.2 `installation_dirs(config: dict) -> dict[str, Path]`
 
@@ -40,9 +41,13 @@ paths:
 1. **Read:** it reads `config["installation"]`. A missing or `null` section counts as `{}`.
 2. **Default:** for each key in `DEFAULTS`, it takes the configured value, or the default if
    that value is missing or empty.
-3. **Expand:** it expands `~` (`os.path.expanduser`) and environment variables
+3. **Fill in the version:** it replaces every `{minecraft.version}` in the value with
+   `str(config["minecraft"]["version"])`. If the value uses it and the version is missing or empty,
+   it exits with code 1 and `ERROR: installation.<key> uses {minecraft.version}, but
+   minecraft.version is not set in <CONFIG_PATH>` (a `SystemExit`, on one line).
+4. **Expand:** it expands `~` (`os.path.expanduser`) and environment variables
    (`os.path.expandvars`).
-4. **Resolve:** it keeps an absolute path as it is, and resolves a relative one against
+5. **Resolve:** it keeps an absolute path as it is, and resolves a relative one against
    `ROOT_DIR` (`(ROOT_DIR / path).resolve()`).
 
 ### 2.3 `servers_dir(dirs: dict[str, Path]) -> Path`
@@ -157,18 +162,18 @@ scripts convert them with `str()`, because YAML reads `26.3` as a number.
 | `minecraft.version` | string | required | Minecraft version; must be a release in Mojang's version manifest |
 | `minecraft.eula` | bool | `false` | `true` means the user accepts the Minecraft EULA |
 | `minecraft.server.properties` | map | `{}` | `server.properties` key → value. Real key names (e.g. `server-port`); booleans are written `true`/`false` |
-| `loader.type` | string | required | only `neoforge` is supported |
-| `loader.version` | string or null | `null` | NeoForge version; `null` = latest stable for `minecraft.version` |
+| `minecraft.loader.type` | string | required | only `neoforge` is supported |
+| `minecraft.loader.version` | string or null | `null` | NeoForge version; `null` = latest stable for `minecraft.version` |
 | `auth_server.repository` | URL | required | Drasl git repository |
 | `auth_server.version` | string or null | `null` | release tag; `null` = highest `vX.Y.Z` tag |
 | `auth_server.config` | map | `{}` | top-level keys written into Drasl's `config.toml` |
-| `client.repository` | URL | required | client launcher (HMCL fork) git repository |
-| `client.branch` | string | required | branch to build |
+| `minecraft.client.repository` | URL | required | client launcher (HMCL fork) git repository |
+| `minecraft.client.branch` | string | required | branch to build |
 | `webServer.authPort` | int | `20085` | nginx TLS port in front of Drasl |
 | `webServer.webPort` | int | `20095` | nginx TLS port serving `<authServer>/www` |
 | `webServer.certValidityYears` | int | `5` | server certificate validity, capped at the ICA's expiry |
-| `modpack.name` | string or null | `null` | modpack name launchers show; `null` = `minecraft.server.properties.motd` |
-| `modpack.mods` | list | `[]` | mods; the entry schema is in [setup_mods.md](setup_mods.md) |
+| `minecraft.modpack.name` | string or null | `null` | modpack name launchers show; `null` = `minecraft.server.properties.motd` |
+| `minecraft.modpack.mods` | list | `[]` | mods; the entry schema is in [setup_mods.md](setup_mods.md) |
 
 ## 5. `<servers>/server-config.yaml` schema
 

@@ -7,7 +7,7 @@ Run create_servers.py first: it creates <authServer>/www and start-servers.ps1 (
 <authServer>), and this script stops without building if either is missing.
 
 Steps:
-  1. Clone client.repository at client.branch into build/mc-ts-client (or update an existing
+  1. Clone minecraft.client.repository at minecraft.client.branch into build/mc-ts-client (or update an existing
      clone to the branch's latest commit, discarding local changes and old build output).
   2. Take the release version from the latest release tag (vX.Y.Z) in the branch's history,
      i.e. the upstream release the branch is based on (e.g. 3.17.3).
@@ -95,10 +95,10 @@ def require_tool(name: str) -> str:
 def load_config() -> tuple[dict, dict[str, Path]]:
     with open(CONFIG_PATH, encoding="utf-8") as f:
         config = yaml.safe_load(f) or {}
-    client = config.get("client") or {}
+    client = (config.get("minecraft") or {}).get("client") or {}
     for key in "repository", "branch":
         if not client.get(key):
-            raise BuildError(f"client.{key} is not set in {CONFIG_PATH}")
+            raise BuildError(f"minecraft.client.{key} is not set in {CONFIG_PATH}")
     return client, installation_dirs(config)
 
 
