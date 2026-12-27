@@ -548,7 +548,7 @@ def build_modpack(
     for mod in mods:
         shutil.copy2(jars[mod["file"]], pack_dir / "mods" / mod["file"])
 
-    name = _pack_name(config) + (" (admin)" if admin else "")
+    name = f"{_pack_name(config)}-{minecraft_version}" + (" (admin)" if admin else "")
     # A version id that changes exactly when the pack's contents change.
     pack_version = hashlib.sha256(
         json.dumps([neoforge] + sorted(m["sha512"] for m in mods)).encode()

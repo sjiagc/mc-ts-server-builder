@@ -100,7 +100,7 @@ The script loads the file with `yaml.safe_load`. An empty file counts as `{}`.
 |---|---|---|
 | `minecraft.version` | Used in Modrinth `game_versions`, the modpack folder and file names, and the pack indexes. It goes through `str()`, so quote it in YAML. | It must be truthy. Otherwise: `minecraft.version is not set in <CONFIG_PATH>` |
 | `minecraft.loader.type` | Only the value is checked. The script always sends `"neoforge"` to Modrinth. | It must equal `"neoforge"`. Otherwise: `minecraft.loader.type must be 'neoforge'; setup_mods.py supports only NeoForge` |
-| `minecraft.modpack.name` | The pack's display name and its `.mrpack` file name. If it is missing or falsy, `minecraft.server.properties.motd` is used (each missing level counts as empty), and if that is falsy too, `"Minecraft"`. | none |
+| `minecraft.modpack.name` | The start of the pack's display name and of its `.mrpack` file name; both add the Minecraft version (5.6). If it is missing or falsy, `minecraft.server.properties.motd` is used (each missing level counts as empty), and if that is falsy too, `"Minecraft"`. | none |
 | `installation.server` and `installation.authServer` | The two installation folders, through `installation_dirs` | none |
 | `minecraft.modpack` | A mapping. A missing or null value counts as `{}`. | It must be a mapping. Otherwise: `minecraft.modpack in <CONFIG_PATH> must be a mapping` |
 | `minecraft.modpack.mods` | The list of mods. A missing or null value counts as `[]`. | It must be a list. Otherwise: `minecraft.modpack.mods in <CONFIG_PATH> must be a list` |
@@ -246,7 +246,7 @@ The script writes two packs. Each pack is deleted and rebuilt on every run.
 |---|---|---|
 | Folder | `<authServer>/www/modpack/<mc>/` | `<authServer>/www/modpack/<mc>-admin/` |
 | Mods | client mods with `admin` false | all client mods, admin ones included |
-| Display name | `<P>` | `<P> (admin)` |
+| Display name | `<P>-<mc>` | `<P>-<mc> (admin)` |
 | `.mrpack` file name | `<F>-<mc>.mrpack` | `<F>-<mc>-admin.mrpack` |
 
 In this table:
@@ -266,7 +266,7 @@ Mods appear in `config.yaml` order everywhere. Each pack folder contains:
 
   ```json
   {
-    "name": "Green Hill",
+    "name": "Green Hill-26.3",
     "version": "960b3665a6ae",
     "minecraft": "26.3",
     "loader": { "type": "neoforge", "version": "26.3.0.119" },
@@ -689,8 +689,8 @@ Unless stated otherwise, the run stops at the first error.
       order.
 13. **Modpacks.** With the sample config (`advanced-xray` has `client` and `admin`):
     - `26.3/` holds journeymap, ts_common, ts_floatingbase and ts_blocks. Its name is
-      `Green Hill` and its file is `Green-Hill-26.3.mrpack`.
-    - `26.3-admin/` holds those mods plus advanced-xray. Its name is `Green Hill (admin)` and
+      `Green Hill-26.3` and its file is `Green-Hill-26.3.mrpack`.
+    - `26.3-admin/` holds those mods plus advanced-xray. Its name is `Green Hill-26.3 (admin)` and
       its file is `Green-Hill-26.3-admin.mrpack`.
     - worldedit (server only) is in neither pack.
     - Each `.mrpack` lists journeymap in `files`, and the source mods under `overrides/mods/`.

@@ -264,8 +264,9 @@ Registering on Drasl needs an invite.
 
 ## 7. Managing mods
 
-Mods are listed under `minecraft.modpack.mods` in `src/config.yaml`. `minecraft.modpack.name` is the modpack's name
-in the launcher (the admin pack adds " (admin)"); without it, the server's `motd` is used.
+Mods are listed under `minecraft.modpack.mods` in `src/config.yaml`. `minecraft.modpack.name` is the modpack's name;
+without it, the server's `motd` is used. The launcher shows it with the Minecraft version, for
+example `TS-ModPack-26.3` (the admin pack adds " (admin)").
 
 ### 7.1 Each entry
 

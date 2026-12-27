@@ -36,7 +36,8 @@ minecraft:
                            # latest release tag (vX.Y.Z) in its history, e.g. 3.17.3
 
   modpack:                 # the mods, and the client modpack setup_mods.py builds from them
-    name: TS-ModPack       # modpack name launchers show (" (admin)" is added for the admin one);
+    name: TS-ModPack       # modpack name; launchers show it with minecraft.version, e.g. TS-ModPack-26.3
+                           # (and " (admin)" for the admin one);
                            # null = the server's motd
     mods:                  # mods for setup_mods.py: from Modrinth (https://modrinth.com), the latest
                            # release for minecraft.version and minecraft.loader.type, or built from source. Each entry:

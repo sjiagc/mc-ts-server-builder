@@ -172,7 +172,7 @@ scripts convert them with `str()`, because YAML reads `26.3` as a number.
 | `webServer.authPort` | int | `20085` | nginx TLS port in front of Drasl |
 | `webServer.webPort` | int | `20095` | nginx TLS port serving `<authServer>/www` |
 | `webServer.certValidityYears` | int | `5` | server certificate validity, capped at the ICA's expiry |
-| `minecraft.modpack.name` | string or null | `null` | modpack name launchers show; `null` = `minecraft.server.properties.motd` |
+| `minecraft.modpack.name` | string or null | `null` | modpack name; launchers show `<name>-<minecraft.version>`; `null` = `minecraft.server.properties.motd` |
 | `minecraft.modpack.mods` | list | `[]` | mods; the entry schema is in [setup_mods.md](setup_mods.md) |
 
 ## 5. `<servers>/server-config.yaml` schema
