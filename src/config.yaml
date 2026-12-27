@@ -52,8 +52,7 @@ minecraft:
                            #   src:    build it from source instead of downloading it from Modrinth:
                            #     repo:   git repository; built with its Gradle wrapper (gradlew build, then
                            #             gradlew publish), with mvn_repo=<build/mvn-repo> in local.properties
-                           #     tag:    tag to build, or
-                           #     branch: branch to build (default main)
+                           #     ref:    branch or tag to build (default main); a tag wins over a branch of the same name
                            #     deps:   ids of mods in this list that it is built against; they are built first
                            #   A mod with src may be neither client nor server: it is then only built and published.
       - id: worldedit
@@ -89,7 +88,7 @@ minecraft:
         admin: true
         src:
           repo: https://github.com/sjiagc/mc-ts-xray.git
-          branch: ts/release
+          ref: ts/release
 
 auth_server:               # Drasl auth server, built by create_auth_server.py
   repository: https://github.com/unmojang/drasl

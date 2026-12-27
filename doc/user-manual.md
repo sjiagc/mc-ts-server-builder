@@ -276,7 +276,7 @@ in the launcher (the admin pack adds " (admin)"); without it, the server's `motd
 | `client` | `true`: in the players' modpack (default `false`) |
 | `server` | `true`: installed on the server (default `false`) |
 | `admin` | `true`: only in the admins' modpack (default `false`; needs `client: true`) |
-| `src` | build it from source instead of downloading it from Modrinth: `repo`, `tag` or `branch` (default `main`), `deps` |
+| `src` | build it from source instead of downloading it from Modrinth: `repo`, `ref` (a branch or tag, default `main`; a tag wins over a branch of the same name), `deps` |
 
 ### 7.2 Examples
 
@@ -306,7 +306,7 @@ minecraft:
         admin: true
         src:
           repo: https://github.com/sjiagc/mc-ts-xray.git
-          branch: ts/release
+          ref: ts/release
 ```
 
 ### 7.3 Applying changes

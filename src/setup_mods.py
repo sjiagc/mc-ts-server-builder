@@ -3,7 +3,7 @@
 Each entry in minecraft.modpack.mods has an id (unique; deps refer to it) and comes from one of two places:
   - Modrinth (https://modrinth.com), when it has no src: name is the Modrinth project, and the
     latest release (not beta or alpha) for minecraft.version and minecraft.loader.type is used.
-  - Its source, when it has src: repo (a git repository), tag or branch (default branch main),
+  - Its source, when it has src: repo (a git repository), ref (a branch or tag, default main),
     and deps (ids of other mods in minecraft.modpack.mods that it is built against). It is built with Gradle.
 
 Steps:
@@ -13,7 +13,7 @@ Steps:
   2. Resolve each Modrinth mod's version and download its jar into build/mods (SHA-512 checked;
      jars already there are reused). A required dependency that is not in minecraft.modpack.mods is an error.
   3. Build the mods with src, each after its deps (a dependency cycle is an error):
-       a. Clone src.repo at the tag or branch into build/mods-src/<id> (or update an existing
+       a. Clone src.repo at src.ref into build/mods-src/<id> (or update an existing
           clone, discarding local changes and old build output).
        b. Set mvn_repo=<build/mvn-repo> in local.properties in the clone's folder, so the mod
           can publish to that local Maven repository and build against its deps published there.
@@ -21,7 +21,7 @@ Steps:
           or on PATH. The mod's jar is the NeoForge mod (it has META-INF/neoforge.mods.toml)
           without a classifier (not -sources, -javadoc, -dev...) in build/libs, or in a
           subproject's build/libs (e.g. neoforge/build/libs in a multi-loader project).
-     A mod is not built again when its tag or branch still points to the commit it was last built
+     A mod is not built again when its ref still points to the commit it was last built
      from (asked from the remote with git ls-remote), its source-built deps were not rebuilt, and
      its jar is still there; that is recorded in build/mods-src/<id>.build.json (see
      build_state.py). Delete that file to force a rebuild. A mod with src may be neither client
@@ -75,7 +75,7 @@ MODRINTH_API = "https://api.modrinth.com/v2"
 USER_AGENT = "mc-server-builder"
 SERVER_MANIFEST_NAME = ".mc-server-builder-mods.json"
 GRADLEW = "gradlew.bat" if os.name == "nt" else "gradlew"
-DEFAULT_BRANCH = "main"
+DEFAULT_REF = "main"
 # Jars in build/libs that are not the mod itself.
 CLASSIFIER_JARS = re.compile(r"-(sources|javadoc|dev|slim|api|all|shadow|test-?fixtures|tests?)\.jar$")
 NEOFORGE_MODS_TOML = "META-INF/neoforge.mods.toml"
@@ -190,8 +190,9 @@ def validate_mods(mods: list) -> None:
 
         if not isinstance(src, dict) or not src.get("repo"):
             raise BuildError(f"{where}: src needs a repo (a git repository)")
-        if src.get("tag") and src.get("branch"):
-            raise BuildError(f"{where}: src has both a tag and a branch; give one")
+        for old in ("tag", "branch"):  # the earlier keys: ignoring them would build the default ref
+            if old in src:
+                raise BuildError(f"{where}: src.{old} is now src.ref; rename it")
         deps = src.get("deps") or []
         if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
             raise BuildError(f"{where}: src.deps must be a list of mod ids")
@@ -343,17 +344,35 @@ def find_java() -> None:
         raise BuildError("No JDK found to build the mods with src: set JAVA_HOME or put java on PATH")
 
 
-def checkout_source(git: str, mod: dict, clone: Path) -> str:
-    """Clone or update the mod's source at its tag or branch; return a description of the commit."""
+def resolve_ref(git: str, src: dict) -> tuple[str, str, str | None]:
+    """The kind ("tag" or "branch") and name of src.ref, and the commit it points to in the remote.
+
+    A tag wins over a branch of the same name. If the remote has neither, or can't be reached, the
+    kind is "branch" and the commit None: fetching it then fails with git's own message.
+    """
+    ref = str(src.get("ref") or DEFAULT_REF)  # str: YAML reads 1.0 as a number
+    commit = build_state.remote_commit(git, src["repo"], "tag", ref)
+    if commit:
+        return "tag", ref, commit
+    return "branch", ref, build_state.remote_commit(git, src["repo"], "branch", ref)
+
+
+def _checkout_tag(git: str, clone: Path, tag: str) -> None:
+    run([git, "fetch", "--depth", "1", "--force", "origin", "tag", tag], clone, f"Fetching tag {tag}")
+    run([git, "-c", "advice.detachedHead=false", "checkout", "--force", f"refs/tags/{tag}"],
+        clone, f"Checking out {tag}")
+
+
+def checkout_source(git: str, mod: dict, clone: Path, kind: str, ref: str) -> str:
+    """Clone or update the mod's source at the tag or branch ref; return a description of the commit."""
     src = mod["src"]
-    ref = str(src.get("tag") or src.get("branch") or DEFAULT_BRANCH)  # str: YAML reads 1.0 as a number
     if (clone / ".git").exists():
         run([git, "remote", "set-url", "origin", src["repo"]], clone, "Setting the remote")
-        if src.get("tag"):
-            run([git, "fetch", "--depth", "1", "--force", "origin", "tag", ref], clone, f"Fetching tag {ref}")
-            run([git, "-c", "advice.detachedHead=false", "checkout", "--force", ref], clone, f"Checking out {ref}")
+        # Full ref names: a short one is ambiguous if a tag and a branch share it.
+        if kind == "tag":
+            _checkout_tag(git, clone, ref)
         else:
-            run([git, "fetch", "--depth", "1", "origin", ref], clone, f"Fetching branch {ref}")
+            run([git, "fetch", "--depth", "1", "origin", f"refs/heads/{ref}"], clone, f"Fetching branch {ref}")
             run([git, "checkout", "--force", "-B", ref, "FETCH_HEAD"], clone, f"Checking out {ref}")
         try:
             run([git, "clean", "-fdx"], clone, "Cleaning the clone")  # old build output too
@@ -369,6 +388,8 @@ def checkout_source(git: str, mod: dict, clone: Path) -> str:
             [git, "-c", "advice.detachedHead=false", "clone", "--depth", "1", "--branch", ref, src["repo"], str(clone)],
             ROOT_DIR, f"Cloning {src['repo']} at {ref}",
         )
+        if kind == "tag":  # clone --branch prefers a branch of the same name
+            _checkout_tag(git, clone, ref)
     return f"{ref} at " + run([git, "log", "-1", "--format=%h"], clone, "Reading the commit").strip()
 
 
@@ -416,11 +437,10 @@ def build_from_source(git: str, mod: dict, built: dict[str, str]) -> dict:
     clone = MODS_SRC_DIR / mod_id
     state_file = MODS_SRC_DIR / f"{mod_id}.build.json"
     src = mod["src"]
-    kind = "tag" if src.get("tag") else "branch"
-    ref = str(src.get("tag") or src.get("branch") or DEFAULT_BRANCH)  # str: YAML reads 1.0 as a number
+    kind, ref, remote_commit = resolve_ref(git, src)
     key = {
         "repo": src["repo"], kind: ref,
-        "commit": build_state.remote_commit(git, src["repo"], kind, ref),
+        "commit": remote_commit,
         # Built against its deps from the local Maven repository: a rebuilt dep means a rebuild.
         "deps": {dep: built[dep] for dep in sorted(src.get("deps") or []) if dep in built},
         "mvnRepo": MVN_REPO.resolve().as_posix(),
@@ -435,7 +455,7 @@ def build_from_source(git: str, mod: dict, built: dict[str, str]) -> dict:
     else:
         log(f"=== Building {mod_id} from {src['repo']}")
         build_state.forget(state_file)
-        commit = checkout_source(git, mod, clone)
+        commit = checkout_source(git, mod, clone, kind, ref)
         write_local_properties(clone)
 
         gradlew = clone / GRADLEW

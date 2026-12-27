@@ -121,8 +121,7 @@ The script loads the file with `yaml.safe_load`. An empty file counts as `{}`.
 | `admin` | bool | `false` | Put the mod only in the admin modpack. It needs `client: true`. |
 | `src` | mapping or absent | absent | Build the mod from source. If `src` is absent or `null`, the mod comes from Modrinth. |
 | `src.repo` | string | required | The git repository URL or path. |
-| `src.tag` | string or scalar | none | The tag to build. It goes through `str()`, because YAML reads `1.0` as a number. |
-| `src.branch` | string | `main` when there is no tag | The branch to build. |
+| `src.ref` | string or scalar | `main` | The branch or tag to build; the script finds out which it is (section 6, step 7). It goes through `str()`, because YAML reads `1.0` as a number. |
 | `src.deps` | list of strings | `[]` | The ids of other entries that this mod is built against. |
 
 A `src` mod may be neither client nor server. It is then only built and published to
@@ -152,7 +151,8 @@ The script checks the entries in list order and stops at the first error. In eac
 7. When `src` is present:
    - `src` is not a mapping, or `src.repo` is falsy:
      `<where>: src needs a repo (a git repository)`
-   - Both `tag` and `branch` are truthy: `<where>: src has both a tag and a branch; give one`
+   - `src` has the key `tag` or `branch` (the earlier layout, checked in that order):
+     `<where>: src.<key> is now src.ref; rename it`
    - `src.deps` (`null` counts as `[]`) is not a list, or holds a value that is not a string:
      `<where>: src.deps must be a list of mod ids`
 8. After all entries pass, the script checks each dep of each entry, in order:
@@ -424,14 +424,19 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
    5. For each mod in build order:
       1. Log `=== Building <id> from <repo>`.
       2. **Check out the source.**
-         - The clone is `build/mods-src/<id>`, and `ref = str(tag or branch or "main")`.
+         - The clone is `build/mods-src/<id>`, and `ref = str(src.ref or "main")`.
+         - **Kind of ref:** it is a tag if `build_state.remote_commit(git, repo, "tag", ref)` finds
+           one, otherwise a branch, looked up the same way. So a tag wins over a branch of the same
+           name. If neither is found (or the remote can't be reached), it is taken as a branch with
+           commit `None`, and the git command below fails with git's own message. This lookup is
+           done before the check that skips an unchanged mod, and gives that check its commit.
          - **If `<clone>/.git` exists**, update the clone:
            - `git remote set-url origin <repo>`
            - For a tag:
              - `git fetch --depth 1 --force origin tag <ref>`
-             - `git -c advice.detachedHead=false checkout --force <ref>`
+             - `git -c advice.detachedHead=false checkout --force refs/tags/<ref>`
            - For a branch:
-             - `git fetch --depth 1 origin <ref>`
+             - `git fetch --depth 1 origin refs/heads/<ref>`
              - `git checkout --force -B <ref> FETCH_HEAD`
            - `git clean -fdx`. This removes untracked and ignored files: old build output and
              `local.properties`. If it fails, log
@@ -441,6 +446,8 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
            `<clone> exists but is not a git clone; delete it and re-run`
          - **Otherwise**, create `build/mods-src` and run this command from the repo root:
            `git -c advice.detachedHead=false clone --depth 1 --branch <ref> <repo> <clone>`
+           For a tag, then run the two tag commands above, because `clone --branch` prefers a branch
+           of the same name.
          - Then run `git log -1 --format=%h`. The commit description is
            `<ref> at <short hash>`.
       3. **Write `local.properties`** (5.4) and log `Wrote <line> into <path>`.
@@ -480,7 +487,7 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
          - `path`: the jar inside the clone. The jar is not copied into `build/mods`.
 
       **Skipping an unchanged build** (common §7), before step 1. The state file is
-      `build/mods-src/<id>.build.json`. The key is `{"repo": <repo>, "tag" or "branch": <ref>,
+      `build/mods-src/<id>.build.json`. The key is `{"repo": <repo>, "tag" or "branch" (its kind): <ref>,
       "commit": remote_commit(git, repo, kind, ref), "deps": {<dep id>: <its commit>},
       "mvnRepo": <MVN_REPO as a full POSIX path>}`. `deps` holds the source-built deps, sorted,
       with the commit each was built from in this run (or found current), so a rebuilt dep
@@ -539,7 +546,7 @@ sha256( json.dumps([neoforge_version] + sorted(sha512 of every mod in this pack)
 - **Modrinth versions:** resolved again on every run, so a newer release is picked up. Jars
   already in `build/mods` with a matching SHA-512 are not downloaded again. A failed or partial
   download is replaced next time. Old versions stay in `build/mods`.
-- **Source mods:** skipped when the tag or branch still points to the recorded commit, no
+- **Source mods:** skipped when the ref still points to the recorded commit, no
   source-built dep was rebuilt, the jar is there and `build/mvn-repo` is not empty (step 7).
   Otherwise fetched again, cleaned with `git clean -fdx`, given a fresh `local.properties`, built
   and published. Delete `build/mods-src/<id>.build.json` to force a rebuild. A changed `src.repo` is
@@ -578,7 +585,7 @@ Unless stated otherwise, the run stops at the first error.
 | Same Modrinth name twice | `The Modrinth project <name> is listed twice in mods` |
 | Modrinth mod with neither side | `minecraft.modpack.mods[<i>] (<id>) is neither client nor server: set one to true` |
 | `src` not a mapping, or no repo | `minecraft.modpack.mods[<i>] (<id>): src needs a repo (a git repository)` |
-| Both tag and branch | `minecraft.modpack.mods[<i>] (<id>): src has both a tag and a branch; give one` |
+| `src.tag` or `src.branch` present | `minecraft.modpack.mods[<i>] (<id>): src.<key> is now src.ref; rename it` |
 | Bad `src.deps` | `minecraft.modpack.mods[<i>] (<id>): src.deps must be a list of mod ids` |
 | Dep is not an id | `<id> depends on <dep>, which is not an id in mods` |
 | Dep on itself | `<id> depends on itself` |
@@ -645,7 +652,7 @@ Unless stated otherwise, the run stops at the first error.
 4. **Validation messages.** Each config error in section 8 gives exactly its message, for
    example:
    - `admin: true` without `client` fails.
-   - `src` with both `tag` and `branch` fails.
+   - `src` with `tag` or `branch` fails.
    - A dep on an unknown id fails.
    - `client: null` fails with `client must be true or false`.
 5. **Modrinth version choice.** Given releases, betas and alphas, the chosen version is the
@@ -665,6 +672,7 @@ Unless stated otherwise, the run stops at the first error.
 9. **Clones.**
    - A first run clones with `--depth 1 --branch <ref>`. Later runs fetch and check out.
    - `version` is `<ref> at <short hash>`, for example `main at 0738b8d`.
+   - With a tag and a branch of the same name, the tag's commit is checked out, on both runs.
    - A tag written as `1.0` in YAML is used as the string `1.0`.
 10. **`local.properties`.** An existing file `foo=1\nmvn_repo=old\n` becomes
     `foo=1\nmvn_repo=<abs path with forward slashes>\n`. In practice `git clean -fdx` usually
