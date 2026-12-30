@@ -19,7 +19,7 @@ The module docstring must state these steps, the unsigned-build note (section 9)
 ## 2. Invocation
 
 ```
-D:\develop\py-envs\mc\python.exe src/create_mc_client.py
+uv run src/create_mc_client.py
 ```
 
 - Arguments: none. Any arguments are ignored; there is no argument parsing.

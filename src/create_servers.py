@@ -28,7 +28,7 @@ start-servers.ps1, stop-servers.ps1, create-shortcuts.ps1, server-config.yaml an
 are next to installation.authServer, in its parent folder (default server/).
 
 Usage:
-  D:\\develop\\py-envs\\mc\\python.exe src/create_servers.py
+  uv run src/create_servers.py
 """
 
 from __future__ import annotations

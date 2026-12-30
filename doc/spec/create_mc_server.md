@@ -23,7 +23,7 @@ The script is idempotent. Finished steps are skipped and the properties are writ
 ## 2. Invocation
 
 ```
-D:\develop\py-envs\mc\python.exe src/create_mc_server.py
+uv run src/create_mc_server.py
 ```
 
 - Arguments: none. Any arguments given are ignored (`sys.argv` is not read).
@@ -46,7 +46,7 @@ D:\develop\py-envs\mc\python.exe src/create_mc_server.py
 **Python standard library:** `hashlib`, `json`, `os`, `re`, `shutil`, `subprocess`, `sys`, `threading`,
 `urllib.request`, `pathlib.Path`. `from __future__ import annotations` is used.
 
-**Third-party:** `yaml` (PyYAML, `pyyaml>=6.0` in `src/requirements.txt`). Only `yaml.safe_load` is used.
+**Third-party:** `yaml` (PyYAML, `pyyaml>=6.0` in `pyproject.toml`). Only `yaml.safe_load` is used.
 
 **From `src/installation.py`** (imported as `from installation import BUILD_DIR, CONFIG_PATH, installation_dirs`;
 the script's folder `src/` is on `sys.path` because the script runs from there):

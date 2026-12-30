@@ -13,8 +13,8 @@ Each script's own specification is in this folder, and assumes everything here.
 
 | Item | Requirement |
 |---|---|
-| Interpreter | CPython 3.15, standard GIL build, in the conda env `mc` (`D:\develop\py-envs\mc\python.exe`) |
-| Python packages | `pyyaml>=6.0`, the only third-party package. It is listed with a version spec in `src/requirements.txt`; every new package goes there too |
+| Interpreter | CPython 3.15, standard GIL build, in `.venv` at the repo root, managed with uv. Scripts are run with `uv run` |
+| Python packages | `pyyaml>=6.0`, and `markdown-it-py>=4.0` (used only by `mod_docs.py`). They are listed with a version spec in `pyproject.toml`, with exact versions in `uv.lock`; add every new package with `uv add` |
 | OS | Windows (primary). Paths are built with `pathlib`, never with hardcoded `\` or `/`. Generated scripts are Windows PowerShell 5.1 (`powershell.exe`, not `pwsh`) |
 | Network | HTTPS downloads use Python's `urllib.request`. It works behind the corporate TLS inspection on the target machine; Git Bash `curl` does not |
 

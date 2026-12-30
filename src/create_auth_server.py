@@ -23,7 +23,7 @@ Re-running is safe: config.toml and Drasl's state are kept; build output is repl
 when the source has not changed.
 
 Usage:
-  D:\\develop\\py-envs\\mc\\python.exe src/create_auth_server.py
+  uv run src/create_auth_server.py
 """
 
 from __future__ import annotations

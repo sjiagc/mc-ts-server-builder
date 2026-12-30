@@ -43,7 +43,7 @@ Start everything with:
   powershell -ExecutionPolicy Bypass -File server\\start-servers.ps1
 
 Usage:
-  D:\\develop\\py-envs\\mc\\python.exe src/create_web_server.py
+  uv run src/create_web_server.py
 """
 
 from __future__ import annotations

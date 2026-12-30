@@ -35,7 +35,7 @@ It does not start or stop anything itself.
 ## 2. Invocation
 
 ```powershell
-D:\develop\py-envs\mc\python.exe src/create_servers.py
+uv run src/create_servers.py
 ```
 
 - No command-line arguments, no options. Any arguments are ignored.
@@ -48,14 +48,14 @@ D:\develop\py-envs\mc\python.exe src/create_servers.py
 
 ## 3. Dependencies
 
-Python runtime: Python 3.15 (standard GIL build), conda env `mc` at `D:\develop\py-envs\mc`.
+Python runtime: Python 3.15 (standard GIL build), in the uv environment `.venv` at the repo root.
 
 | Dependency | Used for |
 |---|---|
 | `ipaddress` (stdlib) | Validating and normalising `subnet` |
 | `subprocess`, `sys` (stdlib) | Running the step scripts with the same interpreter |
 | `pathlib.Path` (stdlib) | Paths |
-| `yaml` (PyYAML, listed in `src/requirements.txt`) | `yaml.safe_load` of the existing `<servers>/server-config.yaml` |
+| `yaml` (PyYAML, listed in `pyproject.toml`) | `yaml.safe_load` of the existing `<servers>/server-config.yaml` |
 | `installation` (`src/installation.py`) | `ROOT_DIR` (repo root, parent of `src/`), `SRC_DIR` (`src/`), `installation_dirs(config)` (absolute `server` and `authServer` install folders, defaults `server/mc` and `server/auth-server`, relative values resolved against the repo root, `~` and environment variables expanded), `servers_dir(dirs)` (`dirs["authServer"].parent`: the servers folder), `windows_relative(target, base)` (`os.path.relpath` with `/` replaced by `\`; if there is no relative path, e.g. different drives, the absolute resolved path) |
 | `create_web_server` (`src/create_web_server.py`) | `load_config()` (reads `src/config.yaml` as UTF-8 with `yaml.safe_load`, `{}` if empty), `web_server_settings(config)` (the `webServer` section with defaults and validation, see §4.1), `split_server_config(text)` (splits `server-config.yaml` into blocks, see §6 step 2), `SERVER_CONFIG_HEADER` (the header comment, see §6 step 2). Importing the module has no side effects. |
 | Step scripts in `src/` | `create_mc_server.py`, `create_auth_server.py`, `create_web_server.py`, `setup_mods.py` (run as child processes, §6 step 1) |

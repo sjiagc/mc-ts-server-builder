@@ -30,7 +30,7 @@ start script does all of that at run time.
 ## 2. Invocation
 
 ```powershell
-D:\develop\py-envs\mc\python.exe src/create_web_server.py
+uv run src/create_web_server.py
 ```
 
 - It takes no arguments and no options.
@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File server\auth-server\stop-auth-server.ps1
 **Python standard library:** `os`, `re`, `shutil`, `subprocess`, `sys`, `tempfile`,
 `urllib.request`, `zipfile`, `pathlib.Path`.
 
-**Third-party:** `yaml` (PyYAML, `pyyaml>=6.0` in `src/requirements.txt`). Only `yaml.safe_load`
+**Third-party:** `yaml` (PyYAML, `pyyaml>=6.0` in `pyproject.toml`). Only `yaml.safe_load`
 is used.
 
 **From `src/installation.py`:**

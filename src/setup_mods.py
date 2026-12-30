@@ -47,7 +47,7 @@ Steps:
 Restart the Minecraft server after changing its mods.
 
 Usage:
-  D:\\develop\\py-envs\\mc\\python.exe src/setup_mods.py
+  uv run src/setup_mods.py
 """
 
 from __future__ import annotations

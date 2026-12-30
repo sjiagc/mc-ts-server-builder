@@ -19,7 +19,9 @@ Guidance for AI coding agents (Claude Code, Codex, Copilot, etc.) working in thi
 | `src/`    | Shared or core source (TODO: confirm what goes here vs. `client/` and `server/`) |
 | `doc/user-manual.md` | For the person running the server: one-time setup (EULA, ICA and DPAPI file, Java trust, firewall), building, starting and stopping, accounts, mods, updating, what to tell players, troubleshooting. Update it when a command or setting changes |
 | `doc/spec/` | Functional specification of the scripts in `src/`, detailed enough to write them from: `00-overview.md` (purpose, architecture, design decisions), `common.md` (shared conventions, config schemas, who writes which file), and one chapter per script. Update a script's chapter in the same commit as the script |
-| `src/requirements.txt` | Python dependencies |
+| `pyproject.toml` | Python version and dependencies, managed with uv |
+| `uv.lock` | Exact dependency versions, written by uv; never edit it by hand |
+| `.python-version` | The Python version uv uses for `.venv` |
 | `src/config.yaml` | Install folders (`installation`), Minecraft and loader versions, EULA acceptance, `server.properties` values, Drasl auth server settings, the modpack (`minecraft.modpack.name` and its `mods`), the client launcher repository and branch (`minecraft.client`), nginx ports and cert validity (`webServer`); never the ICA paths |
 | `src/create_servers.py` | Runs `create_mc_server.py`, `create_auth_server.py`, `create_web_server.py` and `setup_mods.py`, then writes `subnet`, `webServer`, `mcServer` and `authServer` into `server-config.yaml` and writes `start-servers.ps1`, `stop-servers.ps1` and `create-shortcuts.ps1`, all next to `<authServer>` (in its parent folder, `server/` by default); ignores the `certs` section |
 | `src/installation.py` | Shared paths: `build/`, `server/`, and the `installation` folders from `config.yaml` |
@@ -47,32 +49,29 @@ Keep code in the folder that matches its role. Put logic that both `client/` and
 ## Tech stack
 
 - Language: Python 3.15 (standard GIL build, not the free-threaded `cp315t` build)
-- Environment: conda env `mc` at `D:\develop\py-envs\mc`
-- Dependencies: pip, listed in `src/requirements.txt`. Add every new package there with a version spec.
+- Environment: uv, in `.venv` at the repo root (git-ignored)
+- Dependencies: listed in `pyproject.toml`, with exact versions in `uv.lock`. Add every new package with
+  `uv add "<package>>=<version>"`, and commit both files.
 - Versions: Minecraft, loader and Drasl versions, and the client launcher branch, are set in `src/config.yaml`.
   It is the single source of truth. Read versions from it; never hardcode them in code or scripts.
   When you change a version, change it there.
 
-conda is not on PATH. Use it via `C:\tshen\tools\programming\anaconda3\Scripts\conda.exe`,
-or call the env's interpreter directly: `D:\develop\py-envs\mc\python.exe`.
+Run scripts with `uv run <script>` from the repo root: it creates or updates `.venv` first if needed.
+From another folder, use `uv run --project <repo> <repo>/src/<script>`.
 
 ## Commands
 
 > TODO: Fill in the remaining commands once they exist.
 
 ```powershell
-# activate the env (PowerShell)
-& C:\tshen\tools\programming\anaconda3\shell\condabin\conda-hook.ps1
-conda activate D:\develop\py-envs\mc
-
-# install dependencies
-D:\develop\py-envs\mc\python.exe -m pip install -r src/requirements.txt
+# create or update .venv: Python and the dependencies (`uv run` also does this)
+uv sync
 
 # build
 # run tests
 # lint / format
 # build everything: Minecraft server, Drasl, nginx, start-servers.ps1 (safe to re-run)
-D:\develop\py-envs\mc\python.exe src/create_servers.py
+uv run src/create_servers.py
 
 # start the auth server and then the Minecraft server, on this machine's IP in the subnet
 powershell -ExecutionPolicy Bypass -File server\start-servers.ps1
@@ -84,14 +83,14 @@ powershell -ExecutionPolicy Bypass -File server\stop-servers.ps1
 powershell -ExecutionPolicy Bypass -File server\create-shortcuts.ps1
 
 # create or update only the Minecraft server in server/mc (safe to re-run)
-D:\develop\py-envs\mc\python.exe src/create_mc_server.py
+uv run src/create_mc_server.py
 
 # build the Drasl auth server into server/auth-server/drasl (needs git, go, npm, node, gcc on PATH)
-D:\develop\py-envs\mc\python.exe src/create_auth_server.py
+uv run src/create_auth_server.py
 
 # set up nginx in server/auth-server/nginx and generate the auth scripts in server/auth-server
 # (re-run after changing the webServer section of config.yaml; set the certs paths in server/server-config.yaml)
-D:\develop\py-envs\mc\python.exe src/create_web_server.py
+uv run src/create_web_server.py
 
 # issue the TLS cert, start Drasl + nginx on the given IP, and check ports 20085 and 20095
 # (start-servers.ps1 runs this with its own server-config.yaml; the auth scripts don't know where it is)
@@ -101,10 +100,10 @@ powershell -ExecutionPolicy Bypass -File server\auth-server\start-auth-server.ps
 powershell -ExecutionPolicy Bypass -File server\auth-server\stop-auth-server.ps1
 
 # download (or build from source) the configured mods; install server mods and build the client modpack (safe to re-run)
-D:\develop\py-envs\mc\python.exe src/setup_mods.py
+uv run src/setup_mods.py
 
 # build the client launcher; copy its .jar, .exe and .sh into client/ and server/auth-server/www/client (safe to re-run)
-D:\develop\py-envs\mc\python.exe src/create_mc_client.py
+uv run src/create_mc_client.py
 
 # run locally
 ```

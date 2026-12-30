@@ -51,7 +51,7 @@ On the server machine:
 | Need | Used for |
 |---|---|
 | Windows with PowerShell 5.1 | running everything |
-| conda env `mc` with Python 3.15 (`D:\develop\py-envs\mc`) | the build scripts |
+| [uv](https://docs.astral.sh/uv/) on PATH | the build scripts; it installs the right Python version itself |
 | A JDK, Java 25 or newer (`JAVA_HOME` set, `java` on PATH) | the Minecraft server, and building mods and the launcher |
 | git | cloning Drasl, the launcher and source mods |
 | go, npm, node, gcc on PATH | building Drasl |
@@ -61,11 +61,15 @@ On the server machine:
 
 ## 3. One-time setup
 
-### 3.1 Python packages
+### 3.1 Python and its packages
+
+In the repository folder, run:
 
 ```powershell
-D:\develop\py-envs\mc\python.exe -m pip install -r src/requirements.txt
+uv sync
 ```
+
+This creates the folder `.venv` with Python and the packages the build scripts need.
 
 ### 3.2 Accept the Minecraft EULA
 
@@ -170,10 +174,11 @@ run them yourself.
 | `src/setup_mods.py` | gets the mods, installs the server mods, builds the modpacks | one run of `create_servers.py`: it needs the Minecraft server and the web folder |
 | `src/create_mc_client.py` | builds the launcher and puts it on the web server | one run of `create_servers.py`: it stops if that hasn't run |
 
-Run each one with `D:\develop\py-envs\mc\python.exe <script>`, from any folder. For example:
+Run each one with `uv run <script>` in the repository folder. From another folder, use
+`uv run --project <repository> <repository>\src\<script name>`. For example:
 
 ```powershell
-D:\develop\py-envs\mc\python.exe src/create_servers.py
+uv run src/create_servers.py
 ```
 
 - **How long it takes:** the first build takes a while, because it downloads and compiles a lot.
@@ -315,7 +320,7 @@ minecraft:
 After changing the list, run:
 
 ```powershell
-D:\develop\py-envs\mc\python.exe src/setup_mods.py
+uv run src/setup_mods.py
 ```
 
 Then restart the Minecraft server, and tell players to update their modpack.

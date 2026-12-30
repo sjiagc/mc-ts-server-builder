@@ -16,7 +16,7 @@ Steps:
 Re-running is safe: finished steps are skipped and properties are re-applied.
 
 Usage:
-  D:\\develop\\py-envs\\mc\\python.exe src/create_mc_server.py
+  uv run src/create_mc_server.py
 """
 
 from __future__ import annotations

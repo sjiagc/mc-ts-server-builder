@@ -30,7 +30,7 @@ Re-running is safe: it rebuilds from the branch's latest commit, or only reinsta
 when that commit is already built.
 
 Usage:
-  D:\\develop\\py-envs\\mc\\python.exe src/create_mc_client.py
+  uv run src/create_mc_client.py
 """
 
 from __future__ import annotations

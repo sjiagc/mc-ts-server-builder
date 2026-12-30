@@ -30,7 +30,7 @@ The script runs as the last build step after `create_mc_server.py` and `create_w
 ## 2. Invocation
 
 ```
-D:\develop\py-envs\mc\python.exe src/setup_mods.py
+uv run src/setup_mods.py
 ```
 
 - It takes no arguments and no options. It reads nothing from stdin.
@@ -65,9 +65,9 @@ documentation pages: `write_mod_docs(mods, www_dir)` and `DOC_FILES` (5.7).
 
 - Standard library: `hashlib`, `json`, `os`, `re`, `shutil`, `stat`, `subprocess`, `sys`,
   `urllib.error`, `urllib.parse`, `urllib.request`, `zipfile` and `pathlib`.
-- Third party: PyYAML (`pyyaml>=6.0` in `src/requirements.txt`). Only `yaml.safe_load` is used.
+- Third party: PyYAML (`pyyaml>=6.0` in `pyproject.toml`). Only `yaml.safe_load` is used.
   `mod_docs.py` uses markdown-it-py (`markdown-it-py>=4.0`).
-- Python 3.15, conda env `mc`.
+- Python 3.15, in the uv environment `.venv`.
 
 ### 3.3 External tools
 

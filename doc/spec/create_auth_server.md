@@ -26,7 +26,7 @@ The module docstring must state the steps above, this start command, the re-run 
 ## 2. Invocation
 
 ```
-D:\develop\py-envs\mc\python.exe src/create_auth_server.py
+uv run src/create_auth_server.py
 ```
 
 - Arguments: none. Any arguments are ignored; there is no argument parsing.
