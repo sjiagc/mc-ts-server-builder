@@ -23,6 +23,7 @@ Get the mods listed under `minecraft.modpack.mods` in `src/config.yaml` and inst
   Each pack has a `mods/` folder, a `modpack.json` index and a Modrinth `.mrpack` file.
 - The mods' documentation goes into `<authServer>/www/doc/`: `mods.html`, with a section for each
   mod, and a page for each mod built from source (5.7).
+- The bot plugins of the mods built from source go into `<authServer>/www/bot/<id>/` (5.8).
 
 The script runs as the last build step after `create_mc_server.py` and `create_web_server.py`.
 `create_servers.py` runs it. You can also run it alone.
@@ -349,9 +350,12 @@ order, with `<h2 id="<id>">`, the title, a link, the version and where the mod i
 | Mod | Link |
 |---|---|
 | from Modrinth | `https://modrinth.com/mod/<slug>` |
-| from source, with `doc/user-manual.md` | `mods/<id>.html`, made from that file |
+| from source, with `doc/user-manual/user-manual.md` | `mods/<id>.html`, made from that file |
 | from source, else with `README.md` in the root | `mods/<id>.html`, made from that file |
 | from source, with neither | none; the section says so, and the script logs a warning |
+
+Only that one file, with its images, goes on the web server. A mod's other documents, such as its
+specification and design, are not for players and are never copied.
 
 **`<doc>/mods/<id>.html`** links back to `../mods.html` and holds the Markdown file as HTML
 (CommonMark, tables and strikethrough):
@@ -364,6 +368,14 @@ order, with `<h2 id="<id>">`, the title, a link, the version and where the mod i
   `<repo>/blob/<commit>/<path>` (`tree` for a folder) if it is on github.com, and to the repository's
   page on other http(s) hosts or when the path leaves the repository. With a repository that has
   no http(s) URL they are left as they are.
+
+### 5.8 Bot plugins
+
+`copy_bot_plugins(mods, www_dir)` writes `<authServer>/www/bot/` on every run. It deletes the
+folder first and creates it again, even if no mod has a plugin. For each mod built from source, in
+`config.yaml` order, that has a `bot` folder in the root of its repository (its plugin for
+mc-ts-bot), it copies that whole folder, unchanged, to `<authServer>/www/bot/<id>/`. Mods without
+one, and Modrinth mods, are skipped without a warning.
 
 ## 6. Behaviour
 
@@ -563,9 +575,11 @@ order, with `<h2 id="<id>">`, the title, a link, the version and where the mod i
 
     Both packs are written even if they have no mods.
 11. **Write the mod documentation** (5.7), from all mods in `config.yaml` order. For each source
-    mod without a document, log `WARNING: <id> has no doc/user-manual.md or README.md, so it gets no
-    page in www/doc/mods`. Then log `Mod docs: <doc>/mods.html`.
-12. Log `Done. Restart the Minecraft server if its mods changed.` and return 0.
+    mod without a document, log `WARNING: <id> has no doc/user-manual/user-manual.md or README.md, so
+    it gets no page in www/doc/mods`. Then log `Mod docs: <doc>/mods.html`.
+12. **Copy the bot plugins** (5.8). Log `Bot plugins: <ids> in <www>/bot`, with the ids of the mods
+    that have one separated by `, `, or `none`.
+13. Log `Done. Restart the Minecraft server if its mods changed.` and return 0.
 
 **Command runner.** The script runs every external command the same way:
 
@@ -737,8 +751,11 @@ Unless stated otherwise, the run stops at the first error.
     unchanged across re-runs with the same jars. It changes when any jar or the NeoForge version
     changes.
 15. **Mod documentation.** With the sample config, `www/doc/mods.html` has six sections. WorldEdit
-    and JourneyMap link to modrinth.com; ts_blocks and ts_floatingbase to pages made from their user
-    manuals; ts_common and advanced-xray to pages made from their READMEs. The contents links in
+    and JourneyMap link to modrinth.com; ts_common, ts_blocks and ts_floatingbase to pages made from
+    their user manuals; advanced-xray to a page made from its README. The contents links in
     `mods/ts_blocks.html` jump to its headings, and the logo in `mods/advanced-xray.html` shows.
-16. **Exit codes.** The exit code is 0 on success. On any `BuildError` it is 1, with a single
+16. **Bot plugins.** With the sample config, `www/bot` has the folders ts_common, ts_floatingbase and
+    ts_blocks, each with the same files as the mod's `bot` folder. A file added to `www/bot` by hand
+    is gone after the next run.
+17. **Exit codes.** The exit code is 0 on success. On any `BuildError` it is 1, with a single
     `ERROR:` line and no traceback.

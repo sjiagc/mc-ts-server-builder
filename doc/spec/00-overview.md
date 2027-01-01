@@ -92,7 +92,7 @@ it runs on its own, after `create_servers.py`. It stops at once if `<authServer>
 | `create_mc_server.py` | the NeoForge server in `<server>`: install, EULA, `server.properties`, `authlib-injector.jar` |
 | `create_auth_server.py` | Drasl from source, installed in `<authServer>/drasl`, with its `config.toml` keys |
 | `create_web_server.py` | nginx in `<authServer>/nginx`: two TLS 1.3 servers, one for Drasl and one for `www`; the auth-server start and stop scripts; the `certs` section of `server-config.yaml` |
-| `setup_mods.py` | the mods (from Modrinth, or built from source): installed in `<server>/mods`, and the players' and admins' modpacks in `<authServer>/www/modpack` |
+| `setup_mods.py` | the mods (from Modrinth, or built from source): installed in `<server>/mods`, and the players' and admins' modpacks in `<authServer>/www/modpack`; the mods' manuals in `<authServer>/www/doc` and their bot plugins in `<authServer>/www/bot` |
 | `create_mc_client.py` | the HMCL launcher (`.jar`, `.exe`, `.sh`) in `<client>` and `<authServer>/www/client` |
 
 ### 4.2 Folders

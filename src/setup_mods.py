@@ -42,7 +42,10 @@ Steps:
                              in its overrides/mods folder
   6. Write the mods' documentation into <authServer>/www/doc (see mod_docs.py): mods.html, with a
      section for each mod, and mods/<id>.html for each mod built from source, made from its
-     doc/user-manual.md, or its README.md if it has none. Modrinth mods link to their Modrinth page.
+     doc/user-manual/user-manual.md, or its README.md if it has none. Modrinth mods link to their
+     Modrinth page.
+  7. Copy the bot folder of each mod built from source that has one, its plugin for mc-ts-bot, to
+     <authServer>/www/bot/<id>. www/bot is replaced on every run.
 
 Restart the Minecraft server after changing its mods.
 
@@ -605,6 +608,23 @@ def build_modpack(
     log(f"{'Admin' if admin else 'Client'} modpack: {len(mods)} mods in {pack_dir} (and {mrpack.name})")
 
 
+# --- bot plugins ----------------------------------------------------------------------------------
+
+
+def copy_bot_plugins(mods: list[dict], www_dir: Path) -> list[str]:
+    """Copy each source mod's bot folder to www/bot/<id>; return the ids of the mods that have one."""
+    bot_dir = www_dir / "bot"
+    if bot_dir.exists():
+        shutil.rmtree(bot_dir)  # generated: rebuilt on every run
+    bot_dir.mkdir()
+    copied = []
+    for mod in mods:
+        if "src" in mod and (mod["clone"] / "bot").is_dir():
+            shutil.copytree(mod["clone"] / "bot", bot_dir / mod["id"])
+            copied.append(mod["id"])
+    return copied
+
+
 # --- main ------------------------------------------------------------------------------------------
 
 
@@ -645,6 +665,9 @@ def main() -> int:
         for mod_id in mod_docs.write_mod_docs(everything, www_dir):
             log(f"WARNING: {mod_id} has no {' or '.join(mod_docs.DOC_FILES)}, so it gets no page in www/doc/mods")
         log(f"Mod docs: {www_dir / 'doc' / 'mods.html'}")
+
+        bots = copy_bot_plugins(everything, www_dir)
+        log(f"Bot plugins: {', '.join(bots) or 'none'} in {www_dir / 'bot'}")
     except BuildError as error:
         log(f"ERROR: {error}")
         return 1

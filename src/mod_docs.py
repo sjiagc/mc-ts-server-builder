@@ -2,7 +2,7 @@
 
   mods.html         a section for each mod in minecraft.modpack.mods: a downloaded mod links to its
                     Modrinth page, a mod built from source to its page in mods/
-  mods/<id>.html    a source mod's doc/user-manual.md, or without one its README.md, as HTML
+  mods/<id>.html    a source mod's doc/user-manual/user-manual.md, or without one its README.md, as HTML
   mods/<id>/        the images in the mod's repository that its page shows
 
 mods.html and mods/ are generated: they are replaced on every run.
@@ -19,7 +19,7 @@ from urllib.parse import quote, unquote, urlsplit
 from markdown_it import MarkdownIt
 
 # In order of preference, in the mod's source repository.
-DOC_FILES = ("doc/user-manual.md", "README.md")
+DOC_FILES = ("doc/user-manual/user-manual.md", "README.md")
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 
 PAGE = """<!DOCTYPE html>

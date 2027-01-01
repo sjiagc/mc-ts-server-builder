@@ -342,8 +342,11 @@ Then restart the Minecraft server, and tell players to update their modpack.
   secret.
 - **Mod manuals:** `setup_mods.py` also writes `https://<IP>:20095/doc/mods.html`, which the
   players' guide links to. It has a section for each mod: a Modrinth mod links to its Modrinth page,
-  and a mod built from source to a page made from its `doc/user-manual.md`, or its `README.md` if it
-  has no manual. Don't edit `www\doc\mods.html` or `www\doc\mods\`: every run replaces them.
+  and a mod built from source to a page made from its `doc/user-manual/user-manual.md`, or its
+  `README.md` if it has no manual. Don't edit `www\doc\mods.html` or `www\doc\mods\`: every run replaces them.
+- **Bot plugins:** if a mod built from source has a `bot` folder, its plugin for mc-ts-bot,
+  `setup_mods.py` copies it to `https://<IP>:20095/bot/<mod id>/`. Don't put your own files in
+  `www\bot`: every run replaces the folder. Anyone who can reach the web server can read it.
 - **Hand-added jars:** jars you put into `<mc>\mods` yourself are left alone. The script only
   replaces or removes jars it installed.
 

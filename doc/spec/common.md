@@ -259,6 +259,7 @@ block, comments and quoting included, exactly as it is.
 | `<authServer>/www/cert/root-ca.crt`, `ica.crt` | `start-auth-server.ps1` | at run time, every start; certificates only, from `certs.rca.cert` and `certs.ica.cert` |
 | `<authServer>/www/intro.html` | `start-auth-server.ps1` | at run time, every start, from `<authServer>/intro.template.html` |
 | `<authServer>/www/doc/mods.html`, `<authServer>/www/doc/mods/` | `setup_mods.py` | replaced on every run |
+| `<authServer>/www/bot/` | `setup_mods.py` | replaced on every run |
 | `<authServer>/intro.template.html` | `create_web_server.py` | copied from `src/intro.template.html` |
 | `<authServer>/start-auth-server.ps1`, `stop-auth-server.ps1` | `create_web_server.py` | generated |
 | `<client>/` | `create_mc_client.py` | only the files in its list |
