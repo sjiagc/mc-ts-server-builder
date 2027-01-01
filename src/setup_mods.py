@@ -45,7 +45,8 @@ Steps:
      doc/user-manual/user-manual.md, or its README.md if it has none. Modrinth mods link to their
      Modrinth page.
   7. Copy the bot folder of each mod built from source that has one, its plugin for mc-ts-bot, to
-     <authServer>/www/bot/<id>. www/bot is replaced on every run.
+     <authServer>/www/bot/<id>, with the names and recipes it reads from the mod's resources, so
+     that it works without the mod's repository. www/bot is replaced on every run.
 
 Restart the Minecraft server after changing its mods.
 
@@ -87,6 +88,8 @@ DEFAULT_REF = "main"
 CLASSIFIER_JARS = re.compile(r"-(sources|javadoc|dev|slim|api|all|shadow|test-?fixtures|tests?)\.jar$")
 NEOFORGE_MODS_TOML = "META-INF/neoforge.mods.toml"
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# What mc-ts-bot reads from a mod's resource folders: names and recipes.
+BOT_RESOURCES = re.compile(r"assets/[^/]+/lang/en_us\.json|data/[^/]+/recipe/.+\.json")
 
 
 class BuildError(Exception):
@@ -612,7 +615,7 @@ def build_modpack(
 
 
 def copy_bot_plugins(mods: list[dict], www_dir: Path) -> list[str]:
-    """Copy each source mod's bot folder to www/bot/<id>; return the ids of the mods that have one."""
+    """Copy each source mod's bot folder to www/bot/<id>, complete; return the ids of the mods that have one."""
     bot_dir = www_dir / "bot"
     if bot_dir.exists():
         shutil.rmtree(bot_dir)  # generated: rebuilt on every run
@@ -621,8 +624,42 @@ def copy_bot_plugins(mods: list[dict], www_dir: Path) -> list[str]:
     for mod in mods:
         if "src" in mod and (mod["clone"] / "bot").is_dir():
             shutil.copytree(mod["clone"] / "bot", bot_dir / mod["id"])
+            _copy_bot_resources(mod, bot_dir / mod["id"])
             copied.append(mod["id"])
     return copied
+
+
+def _copy_bot_resources(mod: dict, copy: Path) -> None:
+    """Copy what the plugin reads outside its folder into resources/<n>, and point its plugin.json there."""
+    clone = mod["clone"].resolve()
+    source = clone / "bot"
+    plugin_json = copy / "plugin.json"
+    if not plugin_json.is_file():
+        return
+    try:
+        plugin = json.loads(plugin_json.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise BuildError(f"bot/plugin.json of {mod['id']} is not valid JSON: {error}") from error
+
+    resources = []
+    for number, name in enumerate(plugin.get("resources") or [], start=1):
+        folder = (source / name).resolve()
+        if not folder.is_relative_to(clone) or not folder.is_dir():
+            raise BuildError(f"bot/plugin.json of {mod['id']} has the resource folder {name}, which is not in its repository")
+        if folder.is_relative_to(source):  # copied already
+            resources.append(name)
+            continue
+        target = copy / "resources" / str(number)
+        target.mkdir(parents=True)
+        for file in folder.rglob("*.json"):
+            relative = file.relative_to(folder)
+            if BOT_RESOURCES.fullmatch(relative.as_posix()):
+                (target / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, target / relative)
+        resources.append(f"resources/{number}")
+    if resources:
+        plugin["resources"] = resources
+        plugin_json.write_text(json.dumps(plugin, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 # --- main ------------------------------------------------------------------------------------------

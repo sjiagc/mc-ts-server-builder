@@ -374,8 +374,20 @@ specification and design, are not for players and are never copied.
 `copy_bot_plugins(mods, www_dir)` writes `<authServer>/www/bot/` on every run. It deletes the
 folder first and creates it again, even if no mod has a plugin. For each mod built from source, in
 `config.yaml` order, that has a `bot` folder in the root of its repository (its plugin for
-mc-ts-bot), it copies that whole folder, unchanged, to `<authServer>/www/bot/<id>/`. Mods without
-one, and Modrinth mods, are skipped without a warning.
+mc-ts-bot), it copies that whole folder to `<authServer>/www/bot/<id>/`. Mods without one, and
+Modrinth mods, are skipped without a warning.
+
+**Resources.** The plugin reads the mod's names and recipes from the folders listed in `resources` of
+its `plugin.json`, relative to the `bot` folder, such as `../src/main/resources`. So that the copy
+works without the repository, the script copies them too:
+
+- Of the n-th folder in the list (from 1), the files `assets/*/lang/en_us.json` and
+  `data/*/recipe/**/*.json` go to `resources/<n>/` in the copy, with the same paths. Nothing else in
+  these folders is copied.
+- The copy's `plugin.json` then has `resources/<n>` in the list. It is written with an indent of 2.
+- A folder inside `bot` is copied already, and stays in the list as it is.
+- A folder that is missing or outside the repository, or a `plugin.json` that isn't valid JSON, is a
+  `BuildError`. A `bot` folder without `plugin.json` is copied as it is.
 
 ## 6. Behaviour
 
@@ -755,7 +767,8 @@ Unless stated otherwise, the run stops at the first error.
     their user manuals; advanced-xray to a page made from its README. The contents links in
     `mods/ts_blocks.html` jump to its headings, and the logo in `mods/advanced-xray.html` shows.
 16. **Bot plugins.** With the sample config, `www/bot` has the folders ts_common, ts_floatingbase and
-    ts_blocks, each with the same files as the mod's `bot` folder. A file added to `www/bot` by hand
-    is gone after the next run.
+    ts_blocks, each with the files of the mod's `bot` folder and a `resources` folder. mc-ts-bot loads the
+    three copies, with the same names and recipes as from the repositories. A file added to `www/bot`
+    by hand is gone after the next run.
 17. **Exit codes.** The exit code is 0 on success. On any `BuildError` it is 1, with a single
     `ERROR:` line and no traceback.
