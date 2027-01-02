@@ -385,9 +385,22 @@ works without the repository, the script copies them too:
   `data/*/recipe/**/*.json` go to `resources/<n>/` in the copy, with the same paths. Nothing else in
   these folders is copied.
 - The copy's `plugin.json` then has `resources/<n>` in the list. It is written with an indent of 2.
+  A folder without such files is left out: an empty folder can't be downloaded.
 - A folder inside `bot` is copied already, and stays in the list as it is.
 - A folder that is missing or outside the repository, or a `plugin.json` that isn't valid JSON, is a
   `BuildError`. A `bot` folder without `plugin.json` is copied as it is.
+
+**`files.json`.** Each copy gets this file, with which mc-ts-bot downloads the plugin from the web
+server. It lists all other files in the copy, sorted, with their SHA-256 in lower-case hex:
+
+```json
+{
+  "files": {
+    "actions.ts": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "plugin.json": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+  }
+}
+```
 
 ## 6. Behaviour
 
@@ -767,7 +780,8 @@ Unless stated otherwise, the run stops at the first error.
     their user manuals; advanced-xray to a page made from its README. The contents links in
     `mods/ts_blocks.html` jump to its headings, and the logo in `mods/advanced-xray.html` shows.
 16. **Bot plugins.** With the sample config, `www/bot` has the folders ts_common, ts_floatingbase and
-    ts_blocks, each with the files of the mod's `bot` folder and a `resources` folder. mc-ts-bot loads the
+    ts_blocks, each with the files of the mod's `bot` folder, a `resources` folder and
+    `files.json`, whose checksums are right. mc-ts-bot loads the
     three copies, with the same names and recipes as from the repositories. A file added to `www/bot`
     by hand is gone after the next run.
 17. **Exit codes.** The exit code is 0 on success. On any `BuildError` it is 1, with a single

@@ -46,7 +46,8 @@ Steps:
      Modrinth page.
   7. Copy the bot folder of each mod built from source that has one, its plugin for mc-ts-bot, to
      <authServer>/www/bot/<id>, with the names and recipes it reads from the mod's resources, so
-     that it works without the mod's repository. www/bot is replaced on every run.
+     that it works without the mod's repository, and a files.json with the SHA-256 of each file,
+     with which mc-ts-bot downloads it. www/bot is replaced on every run.
 
 Restart the Minecraft server after changing its mods.
 
@@ -625,6 +626,7 @@ def copy_bot_plugins(mods: list[dict], www_dir: Path) -> list[str]:
         if "src" in mod and (mod["clone"] / "bot").is_dir():
             shutil.copytree(mod["clone"] / "bot", bot_dir / mod["id"])
             _copy_bot_resources(mod, bot_dir / mod["id"])
+            _list_files(bot_dir / mod["id"])
             copied.append(mod["id"])
     return copied
 
@@ -650,16 +652,25 @@ def _copy_bot_resources(mod: dict, copy: Path) -> None:
             resources.append(name)
             continue
         target = copy / "resources" / str(number)
-        target.mkdir(parents=True)
         for file in folder.rglob("*.json"):
             relative = file.relative_to(folder)
             if BOT_RESOURCES.fullmatch(relative.as_posix()):
                 (target / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(file, target / relative)
-        resources.append(f"resources/{number}")
-    if resources:
+        if target.exists():  # without files, there would be nothing to download
+            resources.append(f"resources/{number}")
+    if "resources" in plugin:
         plugin["resources"] = resources
         plugin_json.write_text(json.dumps(plugin, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def _list_files(folder: Path) -> None:
+    """Write files.json: the other files in the folder, with their SHA-256. A download needs to know both."""
+    files = {
+        file.relative_to(folder).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+        for file in sorted(folder.rglob("*")) if file.is_file() and file != folder / "files.json"
+    }
+    (folder / "files.json").write_text(json.dumps({"files": files}, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 # --- main ------------------------------------------------------------------------------------------
